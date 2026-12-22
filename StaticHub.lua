@@ -12171,7 +12171,7 @@ function NovaWindow.createClass(environment, nova)
 			environment.task.delay(0.16, function()
 				if window.Current ~= previous then
 					frame.Visible = false
-					if window.Parking then
+					if window.Parking and not window.TopNavigation then
 						frame.Parent = window.Parking
 						previous.RefreshGen = nova.Refresh.gen
 					end
@@ -12187,6 +12187,9 @@ function NovaWindow.createClass(environment, nova)
 				nova.Refresh.sync(frame)
 				tab.RefreshGen = nova.Refresh.gen
 			end
+		end
+		if window.TopNavigation and tab.SubDefs and tab.ActiveSub then
+			for key, page in pairs(tab.Pages) do page.Root.Visible = key == tab.ActiveSub end
 		end
 		frame.Visible = true
 		frame.GroupTransparency = 1
@@ -12208,68 +12211,73 @@ function NovaWindow.createClass(environment, nova)
 		if window.SidebarEdge then window.SidebarEdge.Visible = false end
 		window.Main.Position = environment.UDim2.fromOffset(0, 0)
 		window.Main.Size = environment.UDim2.fromScale(1, 1)
-		window.Header.Size = environment.UDim2.new(1, 0, 0, 94)
+		window.Header.Size = environment.UDim2.new(1, 0, 0, 58)
 		window.HeaderTitle.Visible, window.HeaderDesc.Visible = false, false
-		window.Body.Position = environment.UDim2.fromOffset(0, 94)
-		window.Body.Size = environment.UDim2.new(1, 0, 1, -94)
-		local groups, order = {}, {}
+		window.Body.Position = environment.UDim2.fromOffset(0, 58)
+		window.Body.Size = environment.UDim2.new(1, 0, 1, -58)
 		for _, tab in ipairs(window.TabList) do
-			local name = tab.Group and tab.Group.Key or "Other"
-			if not groups[name] then groups[name] = {}; order[#order + 1] = name end
-			groups[name][#groups[name] + 1] = tab
-		end
-		local icons = {Combat = "swords", Player = "user-round", Economy = "coins", Fun = "party-popper", System = "settings"}
-		local top = utility.new("Frame", {Name = "TopCategories", Position = environment.UDim2.fromOffset(38, 4),
-			Size = environment.UDim2.new(1, -76, 0, 40), BackgroundTransparency = 1, Parent = window.Header})
-		local second = utility.new("Frame", {Name = "TopTabs", Position = environment.UDim2.fromOffset(16, 49),
-			Size = environment.UDim2.new(1, -32, 0, 37), BackgroundTransparency = 1, Parent = window.Header})
-		local groupButtons, tabButtons = {}, {}
-		local function refresh(tab)
-			local currentGroup = tab and tab.Group and tab.Group.Key or order[1]
-			for name, item in pairs(groupButtons) do
-				local selected = name == currentGroup
-				item.Bg.BackgroundTransparency = selected and 0.78 or 1
-				nova.paint(item.Icon, "ImageColor3", selected and "Accent" or "Muted", "Quick")
-			end
-			for _, item in ipairs(tabButtons) do item.Button:Destroy() end
-			tabButtons = {}
-			local tabs = groups[currentGroup] or {}
-			for index, candidate in ipairs(tabs) do
-				local selected = candidate == tab
-				local button = utility.new("TextButton", {Name = candidate.Name, Text = "", AutoButtonColor = false,
-					Position = environment.UDim2.new((index - 1) / #tabs, 2, 0, 0),
-					Size = environment.UDim2.new(1 / #tabs, -4, 1, 0), BackgroundTransparency = selected and 0.78 or 0.96,
-					BorderSizePixel = 0, Parent = second})
-				theme.bind(button, "BackgroundColor3", selected and "Accent" or "Elevated")
-				utility.corner(button, 10)
-				local label = nova.label({Parent = button, Text = candidate.Title or candidate.Name,
-					Font = selected and nova.Font.Semi() or nova.Font.Medium(), Size = 12,
-					Box = environment.UDim2.fromScale(1, 1), AlignX = environment.Enum.TextXAlignment.Center,
-					Color = selected and "Text" or "Muted", Truncate = true})
-				button.MouseButton1Click:Connect(function() window:SelectTab(candidate) end)
-				tabButtons[#tabButtons + 1] = {Button = button, Label = label}
+			tab.Frame.Parent = window.Body
+			tab.Frame.Visible = tab == window.Current
+			for key, page in pairs(tab.Pages) do
+				page.Root.Visible = key == (tab.ActiveSub or "_")
 			end
 		end
-		for index, name in ipairs(order) do
-			local button = utility.new("TextButton", {Name = name, Text = "", AutoButtonColor = false,
-				Position = environment.UDim2.new((index - 1) / #order, 2, 0, 0),
-				Size = environment.UDim2.new(1 / #order, -4, 1, 0), BackgroundTransparency = 1, Parent = top})
+		local top = utility.new("Frame", {Name = "TopSections", Position = environment.UDim2.fromOffset(20, 7),
+			Size = environment.UDim2.new(1, -66, 0, 43), BackgroundTransparency = 1, Parent = window.Header})
+		local buttons = {}
+		local count = #window.TabList
+		for index, tab in ipairs(window.TabList) do
+			local button = utility.new("TextButton", {Name = tab.Name, Text = "", AutoButtonColor = false,
+				Position = environment.UDim2.new((index - 1) / count, 2, 0, 0),
+				Size = environment.UDim2.new(1 / count, -4, 1, 0), BackgroundTransparency = 1, Parent = top})
 			local bg = utility.new("Frame", {Name = "Selected", Size = environment.UDim2.fromScale(1, 1),
 				BackgroundTransparency = 1, BorderSizePixel = 0, Parent = button})
 			theme.bind(bg, "BackgroundColor3", "Accent")
 			utility.corner(bg, 10)
-			local icon = nova.icon({Parent = button, Icon = icons[name] or "circle", Size = 19,
+			local icon = nova.icon({Parent = button, Icon = tab.Icon or "circle", Size = 19,
 				Pos = environment.UDim2.fromScale(0.5, 0.5), Anchor = environment.Vector2.new(0.5, 0.5), Color = "Muted", Z = 3})
-			groupButtons[name] = {Button = button, Bg = bg, Icon = icon}
-			button.MouseEnter:Connect(function() window:ShowTip(name) end)
+			buttons[tab] = {Bg = bg, Icon = icon}
+			button.MouseEnter:Connect(function() window:ShowTip(tab.Title or tab.Name) end)
 			utility.leave(button, function() window:HideTip() end)
-			button.MouseButton1Click:Connect(function()
-				window:HideTip()
-				if groups[name] and groups[name][1] then window:SelectTab(groups[name][1]) end
-			end)
+			button.MouseButton1Click:Connect(function() window:HideTip(); window:SelectTab(tab) end)
+			if tab.SubBar and tab.SubButtons and tab.SubDefs then
+				local shell = tab.SubPill and tab.SubPill.Parent
+				local row = shell and shell:FindFirstChild("Row")
+				if shell and row then
+					shell.Position = environment.UDim2.fromOffset(16, 6)
+					shell.Size = environment.UDim2.new(1, -32, 0, 36)
+					shell.AutomaticSize = environment.Enum.AutomaticSize.None
+					row.Size = environment.UDim2.fromScale(1, 1)
+					row.AutomaticSize = environment.Enum.AutomaticSize.None
+					for _, child in ipairs(row:GetChildren()) do
+						if child:IsA("UIListLayout") or child:IsA("UIPadding") then child:Destroy() end
+					end
+					for subIndex, definition in ipairs(tab.SubDefs) do
+						local item = tab.SubButtons[definition.key]
+						local sub = item and item.Button
+						if sub then
+							sub.AutomaticSize = environment.Enum.AutomaticSize.None
+							sub.Position = environment.UDim2.new((subIndex - 1) / #tab.SubDefs, 2, 0, 3)
+							sub.Size = environment.UDim2.new(1 / #tab.SubDefs, -4, 0, 30)
+							if item.Pad then item.Pad.PaddingLeft, item.Pad.PaddingRight = environment.UDim.new(0, 0), environment.UDim.new(0, 0) end
+							item.Label.AutomaticSize = environment.Enum.AutomaticSize.None
+							item.Label.Position = environment.UDim2.fromOffset(0, 0)
+							item.Label.Size = environment.UDim2.fromScale(1, 1)
+							item.Label.TextXAlignment = environment.Enum.TextXAlignment.Center
+						end
+					end
+					environment.task.defer(function() tab:_placePill(true) end)
+				end
+			end
 		end
-		window.OnTabChanged = refresh
-		refresh(window.Current or window.TabList[1])
+		window.OnTabChanged = function(selected)
+			for tab, item in pairs(buttons) do
+				local active = tab == selected
+				item.Bg.BackgroundTransparency = active and 0.78 or 1
+				nova.paint(item.Icon, "ImageColor3", active and "Accent" or "Muted", "Quick")
+			end
+		end
+		if window.Current then window.OnTabChanged(window.Current) end
 	end
 
 	function class.TabGroup(window, name)
@@ -17320,6 +17328,7 @@ function NovaTab.createClass(environment, nova)
 	end
 
 	function class._fitSubs(tab)
+		if tab.Window.TopNavigation then return end
 		local bar, shell = tab.SubBar, tab.SubPill and tab.SubPill.Parent
 		if not bar or not shell or not tab.SubButtons then return end
 		local scale = shell.AbsoluteSize.Y / 36
