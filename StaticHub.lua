@@ -54573,6 +54573,11 @@ function StaticApplication.start(host, game, parent)
 	if not ok then
 		table.insert(diagnostics.errors, application)
 		host.warn("[Static offline] Startup error: " .. application)
+		local currentWindow = hostGlobal.__staticMM2Nova
+		if currentWindow and currentWindow.Notify then
+			pcall(currentWindow.Notify, currentWindow, {Title = "Static Hub startup error",
+				Text = tostring(application):sub(1, 180), Kind = "error", Duration = 15})
+		end
 		return nil, diagnostics
 	end
 	application.diagnostics = diagnostics
