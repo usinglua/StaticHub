@@ -11168,6 +11168,10 @@ function NovaWindow.createRoot(environment, nova, window, options)
 	local utility = nova.U
 	local textures = nova.Tex
 	local guiName = options.GuiName or "NovaUI"
+	local guiParent = options.Parent or utility.hostGui()
+	for _, existing in ipairs(guiParent:GetChildren()) do
+		if existing.Name == guiName or existing.Name == guiName .. "_Parked" then existing:Destroy() end
+	end
 
 	nova.Icons.load()
 	nova.Sound.preload()
@@ -11178,12 +11182,12 @@ function NovaWindow.createRoot(environment, nova, window, options)
 		ZIndexBehavior = environment.Enum.ZIndexBehavior.Sibling, DisplayOrder = 999999,
 	})
 	utility.protect(gui)
-	gui.Parent = options.Parent or utility.hostGui()
+	gui.Parent = guiParent
 	window.Gui = gui
 
 	local parking = utility.new("ScreenGui", {Name = guiName .. "_Parked", Enabled = false, ResetOnSpawn = false})
 	utility.protect(parking)
-	parking.Parent = gui.Parent
+	parking.Parent = guiParent
 	window.Parking = parking
 	nova.Sound.host = gui
 
@@ -12296,6 +12300,34 @@ function NovaWindow.createClass(environment, nova)
 			end
 		end
 		if window.Current then window.OnTabChanged(window.Current) end
+	end
+
+	function class.LayoutTopPages(window)
+		if window.TopPagesLaidOut then return end
+		window.TopPagesLaidOut = true
+		local utility = nova.U
+		for _, tab in ipairs(window.TabList) do
+			for _, page in pairs(tab.Pages) do
+				if not page.One then
+					local width = environment.UDim2.new(1 / 3, -11, 0, 0)
+					page.Left.Size = width
+					page.Right.AnchorPoint = environment.Vector2.new(0, 0)
+					page.Right.Position = environment.UDim2.new(1 / 3, 5, 0, 0)
+					page.Right.Size = width
+					local third = utility.new("Frame", {Name = "Third", Position = environment.UDim2.new(2 / 3, 10, 0, 0),
+						Size = width, AutomaticSize = environment.Enum.AutomaticSize.Y, BackgroundTransparency = 1, Parent = page.Cols})
+					utility.list(third, 16)
+					local sections = {}
+					for _, section in ipairs(tab.Sections) do
+						if section.Page == page and not section.ParentSection then sections[#sections + 1] = section end
+					end
+					for index, section in ipairs(sections) do
+						local column = index % 3 == 1 and page.Left or index % 3 == 2 and page.Right or third
+						section.Wrap.Parent = column
+					end
+				end
+			end
+		end
 	end
 
 	function class.TabGroup(window, name)
@@ -54563,7 +54595,10 @@ function StaticApplication.create(environment, parent, versions)
 
 	local nova = NovaFoundation.create(environment)
 	local layout = Layout.create()
+	local oldWindow = environment.getgenv().__staticMM2Nova
+	if oldWindow and oldWindow.Destroy then pcall(oldWindow.Destroy, oldWindow) end
 	local window, tabs = StaticWindow.create(environment, nova, layout, parent)
+	window:UseTopNavigation()
 	environment.getgenv().__staticMM2Nova = window
 	for _, group in ipairs(window.Groups) do translation.bind(group.Label, group.Key) end
 	for name, tab in pairs(tabs) do
@@ -54829,7 +54864,7 @@ function StaticApplication.create(environment, parent, versions)
 		window = window, translation = translation, weaponSkins = weaponSkins,
 		preset = globals.__staticBakedCfg, inputService = inputService,
 		visSnap = function() return VisualWorld.snapshot(visualWorld) end, visApply = function(data) VisualWorld.applySnapshot(visualWorld, data) end})
-	window:UseTopNavigation()
+	window:LayoutTopPages()
 	environment.getgenv().__staticFovOK = function(character)
 		return FovTarget.isInside({configuration = settings, workspace = workspace}, character)
 	end
