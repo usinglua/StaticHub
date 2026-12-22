@@ -9917,21 +9917,22 @@ function NovaTheme.create(environment, utility, refresh)
 	end
 
 	function theme.panelFrom(color)
-		local hue, saturation, value = color:ToHSV()
-		saturation = environment.math.min(saturation, 0.9)
-		value = environment.math.clamp(value, 0.025, 0.3)
-
-		local function panel(offset, multiplier)
-			return environment.Color3.fromHSV(hue, environment.math.clamp(saturation * (multiplier or 1), 0, 1),
-				environment.math.clamp(value + offset, 0, 1))
+		local _, _, value = color:ToHSV()
+		local white = environment.Color3.new(1, 1, 1)
+		local black = environment.Color3.new(0, 0, 0)
+		if value >= 0.62 then
+			return {
+				Background = color, Sidebar = color:Lerp(black, 0.025), Surface = color:Lerp(white, 0.035),
+				Surface2 = color:Lerp(black, 0.055), Elevated = color:Lerp(black, 0.085),
+				Line = color:Lerp(black, 0.12), Text = environment.Color3.fromRGB(20, 24, 31),
+				Muted = environment.Color3.fromRGB(78, 84, 94), Faint = environment.Color3.fromRGB(112, 118, 128),
+			}
 		end
-
 		return {
-			Background = panel(0), Sidebar = panel(0.014), Surface = panel(0.042), Surface2 = panel(0.08, 0.92),
-			Elevated = panel(0.112, 0.86), Line = panel(0.096, 0.9),
-			Text = environment.Color3.fromHSV(hue, saturation * 0.07, 0.95),
-			Muted = environment.Color3.fromHSV(hue, saturation * 0.16, 0.62),
-			Faint = environment.Color3.fromHSV(hue, saturation * 0.18, 0.41),
+			Background = color, Sidebar = color:Lerp(white, 0.025), Surface = color:Lerp(white, 0.09),
+			Surface2 = color:Lerp(white, 0.15), Elevated = color:Lerp(white, 0.21),
+			Line = color:Lerp(white, 0.17), Text = environment.Color3.fromRGB(240, 242, 247),
+			Muted = environment.Color3.fromRGB(158, 163, 173), Faint = environment.Color3.fromRGB(104, 110, 122),
 		}
 	end
 
@@ -13179,6 +13180,14 @@ function NovaWindow.createClass(environment, nova)
 		if layers.grain then
 			layers.grain.ImageTransparency = transparency(style == "Noise" and 0.55 or 0.82)
 		end
+		local lightPanel = window.PanelColor and select(3, window.PanelColor:ToHSV()) >= 0.62
+		if lightPanel then
+			for _, name in environment.ipairs({"meshA", "meshB", "auraA", "auraB", "pattern", "grain", "vignette"}) do
+				if layers[name] then layers[name].ImageTransparency = 1 end
+			end
+		elseif layers.vignette then
+			layers.vignette.ImageTransparency = 0.3
+		end
 	end
 
 	function class._applyPattern(window, style, transparency)
@@ -13353,6 +13362,7 @@ function NovaWindow.createClass(environment, nova)
 			if window.PanelColor and not window.Destroyed then
 				nova.Theme.setMany(nova.Theme.panelFrom(window.PanelColor))
 				nova.Theme.base = "Custom"
+				window:_applyBackground()
 			end
 		end)
 	end
@@ -13803,24 +13813,23 @@ function NovaWindow.createClass(environment, nova)
 		})
 		local scale = utility.new("UIScale", {Parent = button})
 		window.LauncherBase = 1
-		local shadow = textures.image(button, "shadow9", {
-			Name = "Shadow", Position = environment.UDim2.fromOffset(-28, -22), Size = environment.UDim2.new(1, 56, 1, 58),
-			SliceScale = 1, ImageTransparency = 0.5, ZIndex = 24,
+		local shadow = utility.new("Frame", {
+			Name = "Shadow", Position = environment.UDim2.fromOffset(-6, -6),
+			Size = environment.UDim2.new(1, 12, 1, 12), BorderSizePixel = 0,
+			BackgroundColor3 = environment.Color3.new(0, 0, 0), BackgroundTransparency = 0.62,
+			ZIndex = 24, Parent = button,
 		})
+		utility.corner(shadow, environment.UDim.new(1, 0))
 		local card = utility.new("Frame", {
 			Name = "Card", Size = environment.UDim2.fromScale(1, 1),
-			BorderSizePixel = 0, BackgroundTransparency = 0.04, ClipsDescendants = true, ZIndex = 26, Parent = button,
+			BorderSizePixel = 0, BackgroundTransparency = 0, ClipsDescendants = true, ZIndex = 26, Parent = button,
 		})
-		theme.bind(card, "BackgroundColor3", "Surface")
+		theme.bind(card, "BackgroundColor3", "Background")
 		utility.corner(card, environment.UDim.new(1, 0))
-		utility.new("UIGradient", {
-			Color = environment.ColorSequence.new(environment.Color3.new(1, 1, 1), environment.Color3.fromRGB(206, 208, 216)),
-			Rotation = 90, Parent = card,
-		})
 
 		local glow = textures.image(card, "glow", {
 			Name = "Glow", AnchorPoint = environment.Vector2.new(0.5, 0.5), Position = environment.UDim2.fromScale(0.5, 0.5),
-			Size = environment.UDim2.fromOffset(124, 124), ImageTransparency = 0.85, ZIndex = 26,
+			Size = environment.UDim2.fromOffset(124, 124), ImageTransparency = 1, ZIndex = 26,
 		})
 		if glow then
 			if options.Logo and options.LogoGlow then
@@ -13965,14 +13974,14 @@ function NovaWindow.createClass(environment, nova)
 		end, window.Conns)
 		button.MouseEnter:Connect(function()
 			if parts.rim then tween(parts.rim, "Quick", {ImageTransparency = 0.2}) end
-			if parts.shadow then tween(parts.shadow, "Quick", {ImageTransparency = 0.35}) end
+			if parts.shadow then tween(parts.shadow, "Quick", {BackgroundTransparency = 0.5}) end
 			if not dragging then tween(parts.scale, "Quick", {Scale = window.LauncherBase * 1.03}) end
 			nova.paint(title, "TextColor3", "Text", "Quick")
 			if not window.IsOpen then nova.paint(parts.chev, "ImageColor3", "Text", "Quick") end
 		end)
 		utility.leave(button, function()
 			if parts.rim then tween(parts.rim, "Quick", {ImageTransparency = 0.45}) end
-			if parts.shadow then tween(parts.shadow, "Quick", {ImageTransparency = 0.5}) end
+			if parts.shadow then tween(parts.shadow, "Quick", {BackgroundTransparency = 0.62}) end
 			if not dragging then tween(parts.scale, release, {Scale = window.LauncherBase}) end
 			if not window.IsOpen then nova.paint(parts.chev, "ImageColor3", "Muted", "Quick") end
 		end)
