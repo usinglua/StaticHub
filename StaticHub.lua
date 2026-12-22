@@ -12220,6 +12220,24 @@ function NovaWindow.createClass(environment, nova)
 			tab.Frame.Visible = tab == window.Current
 			for key, page in pairs(tab.Pages) do
 				page.Root.Visible = key == (tab.ActiveSub or "_")
+				if not page.One then
+					local width = environment.UDim2.new(1 / 3, -11, 0, 0)
+					page.Left.Size = width
+					page.Right.AnchorPoint = environment.Vector2.new(0, 0)
+					page.Right.Position = environment.UDim2.new(1 / 3, 5, 0, 0)
+					page.Right.Size = width
+					local third = utility.new("Frame", {Name = "Third", Position = environment.UDim2.new(2 / 3, 10, 0, 0),
+						Size = width, AutomaticSize = environment.Enum.AutomaticSize.Y, BackgroundTransparency = 1, Parent = page.Cols})
+					utility.list(third, 16)
+					local sections = {}
+					for _, section in ipairs(tab.Sections) do
+						if section.Page == page and not section.ParentSection then sections[#sections + 1] = section end
+					end
+					for index, section in ipairs(sections) do
+						local column = index % 3 == 1 and page.Left or index % 3 == 2 and page.Right or third
+						section.Wrap.Parent = column
+					end
+				end
 			end
 		end
 		local top = utility.new("Frame", {Name = "TopSections", Position = environment.UDim2.fromOffset(20, 7),
@@ -17215,6 +17233,7 @@ function NovaTab.createClass(environment, nova)
 		local layout = utility.new("UIListLayout", {Padding = environment.UDim.new(0, 16), SortOrder = environment.Enum.SortOrder.LayoutOrder})
 		local stacked = false
 		local function updateColumns()
+			if tab.Window.TopNavigation then return end
 			if tab.Window.Scaling then
 				tab.Window:_scalingDefer(updateColumns)
 				return
@@ -17485,6 +17504,7 @@ function NovaTab.createClass(environment, nova)
 	end
 
 	function class._balanceActive(tab, force)
+		if tab.Window.TopNavigation then return end
 		local page = tab.Pages[tab.ActiveSub or "_"] or tab.Pages._
 		if not page then return end
 		local count = 0
