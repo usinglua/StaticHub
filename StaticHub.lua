@@ -406,7 +406,7 @@ local StaticWindow = {}
 
 function StaticWindow.create(environment, nova, layout, parent)
 	local window = nova:CreateWindow({
-		Title = "Static Hub", Subtitle = "Murder Mystery 2", Footer = "v1.1", Initial = "P",
+		Title = "Static Hub", Subtitle = "Murder Mystery 2", Footer = "v1.4", Initial = "P",
 		GuiName = "StaticMM2Hub", Parent = parent, PulseMark = true,
 		LogoGlow = environment.Color3.fromRGB(214, 68, 88), Accent = environment.Color3.fromRGB(214, 68, 88),
 		Size = environment.Vector2.new(812, 584), Key = environment.Enum.KeyCode.LeftControl,
