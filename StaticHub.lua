@@ -1694,14 +1694,11 @@ function Movement.install(context)
 	-- Knife Guard: thrown knives fly on a fixed line, so while God Mode is on
 	-- the character sidesteps an incoming knife cleanly and settles right back.
 	local knives = {}
-	local dodge = {offset = nil, backAt = 0}
+	local dodge = {nextAt = 0}
 	local collection = environment.game:GetService("CollectionService")
 	context.connect(collection:GetInstanceAddedSignal("ThrowingKnife"), function(projectile)
 		table.insert(knives, projectile)
 		if #knives > 24 then table.remove(knives, 1) end
-	end)
-	context.connect(runService.RenderStepped, function()
-		if settings.god.on then protect() end
 	end)
 	context.connect(runService.Heartbeat, function()
 		if not settings.god.on then return end
@@ -1710,13 +1707,7 @@ function Movement.install(context)
 		local root = character and character:FindFirstChild("HumanoidRootPart")
 		if not root or not root.Parent then return end
 		local now = environment.os.clock()
-		if dodge.offset then
-			if now >= dodge.backAt then
-				pcall(function() root.CFrame = root.CFrame - dodge.offset end)
-				dodge.offset = nil
-			end
-			return
-		end
+		if now < dodge.nextAt then return end
 		if #knives == 0 then return end
 		local origin = root.Position
 		for index = #knives, 1, -1 do
@@ -1740,9 +1731,10 @@ function Movement.install(context)
 			local flat = environment.Vector3.new(direction.X, 0, direction.Z)
 			local side = flat.Magnitude > 0.1 and environment.Vector3.new(-flat.Z, 0, flat.X).Unit
 				or environment.Vector3.new(1, 0, 0)
-			local offset = side * 4.8 + environment.Vector3.new(0, 1.1, 0)
-			pcall(function() root.CFrame = root.CFrame + offset end)
-			dodge.offset, dodge.backAt = offset, now + 0.32
+			-- A short movement request avoids the invalid-position kicks caused by
+			-- teleporting sideways and snapping back on every projectile.
+			pcall(function() humanoid:Move(side, false) end)
+			dodge.nextAt = now + 0.4
 			break
 		end
 	end)
@@ -1755,7 +1747,7 @@ function Movement.install(context)
 	local godToggle
 	godToggle = section:Toggle({
 		Text = "GodMode", Default = settings.god.on,
-		Tooltip = "You keep playing normally: health is always topped up, death effects are blocked and incoming thrown knives are dodged automatically",
+		Tooltip = "Client-side damage protection and gentle knife evasion; server-confirmed kills can still end the round",
 		Callback = function(enabled)
 			settings.god.on = not not enabled
 			if enabled then
@@ -2416,6 +2408,7 @@ function Movement.installInvisibility(context)
 		end)
 	end)
 	context.section:ToggleKey({Text = "Invisible", Default = false,
+		Tooltip = "The character is hidden from every other player while active; visibility cannot be changed for only one opponent from this client",
 		Bind = globals.__staticBindFromName(context.configuration.invis.key), Callback = function(enabled)
 			context.configuration.invis.on = not not enabled
 			if enabled then start() else stop() end
@@ -11644,6 +11637,7 @@ function NovaWindow.createClass(environment, nova)
 	end
 
 	function class._revealTab(window, tab)
+		if window.TopNavigation then return end
 		local scroll, row = window.TabScroll, tab and tab.Row
 		if not scroll or not row then return end
 
@@ -11681,6 +11675,7 @@ function NovaWindow.createClass(environment, nova)
 	end
 
 	function class.SetSidebarWidth(window, width, immediate)
+		if window.TopNavigation then return end
 		nova.trace("SetSidebarWidth")
 		local maximum = math.min(340, math.max(188, (window.Size and window.Size.X or 860) - 420))
 		width = math.clamp(tonumber(width) or 228, 188, maximum)
@@ -11698,6 +11693,7 @@ function NovaWindow.createClass(environment, nova)
 	end
 
 	function class.SetSidebarCollapsed(window, collapsed, immediate)
+		if window.TopNavigation then return end
 		collapsed = collapsed and true or false
 		if collapsed == window.SidebarCollapsed and not immediate then return end
 
@@ -12167,7 +12163,7 @@ function NovaWindow.createClass(environment, nova)
 		local previous = window.Current
 		window.Current = tab
 		window:ClosePopups()
-		if tab.Group and tab.Group.Collapsed and not window.SidebarCollapsed then window:SetGroupCollapsed(tab.Group, false) end
+		if not window.TopNavigation and tab.Group and tab.Group.Collapsed and not window.SidebarCollapsed then window:SetGroupCollapsed(tab.Group, false) end
 		if previous then
 			window:_styleTab(previous, false, true)
 			local frame = previous.Frame
@@ -12202,6 +12198,78 @@ function NovaWindow.createClass(environment, nova)
 		window.HeaderTitle.Text = tab.Title
 		window.HeaderDesc.Text = tab.Desc or ""
 		if window.OnTabChanged then environment.pcall(window.OnTabChanged, tab) end
+	end
+
+	function class.UseTopNavigation(window)
+		if window.TopNavigation then return end
+		window.TopNavigation = true
+		local utility, theme = nova.U, nova.Theme
+		window.Sidebar.Visible = false
+		if window.SidebarEdge then window.SidebarEdge.Visible = false end
+		window.Main.Position = environment.UDim2.fromOffset(0, 0)
+		window.Main.Size = environment.UDim2.fromScale(1, 1)
+		window.Header.Size = environment.UDim2.new(1, 0, 0, 94)
+		window.HeaderTitle.Visible, window.HeaderDesc.Visible = false, false
+		window.Body.Position = environment.UDim2.fromOffset(0, 94)
+		window.Body.Size = environment.UDim2.new(1, 0, 1, -94)
+		local groups, order = {}, {}
+		for _, tab in ipairs(window.TabList) do
+			local name = tab.Group and tab.Group.Key or "Other"
+			if not groups[name] then groups[name] = {}; order[#order + 1] = name end
+			groups[name][#groups[name] + 1] = tab
+		end
+		local icons = {Combat = "swords", Player = "user-round", Economy = "coins", Fun = "party-popper", System = "settings"}
+		local top = utility.new("Frame", {Name = "TopCategories", Position = environment.UDim2.fromOffset(38, 4),
+			Size = environment.UDim2.new(1, -76, 0, 40), BackgroundTransparency = 1, Parent = window.Header})
+		local second = utility.new("Frame", {Name = "TopTabs", Position = environment.UDim2.fromOffset(16, 49),
+			Size = environment.UDim2.new(1, -32, 0, 37), BackgroundTransparency = 1, Parent = window.Header})
+		local groupButtons, tabButtons = {}, {}
+		local function refresh(tab)
+			local currentGroup = tab and tab.Group and tab.Group.Key or order[1]
+			for name, item in pairs(groupButtons) do
+				local selected = name == currentGroup
+				item.Bg.BackgroundTransparency = selected and 0.78 or 1
+				nova.paint(item.Icon, "ImageColor3", selected and "Accent" or "Muted", "Quick")
+			end
+			for _, item in ipairs(tabButtons) do item.Button:Destroy() end
+			tabButtons = {}
+			local tabs = groups[currentGroup] or {}
+			for index, candidate in ipairs(tabs) do
+				local selected = candidate == tab
+				local button = utility.new("TextButton", {Name = candidate.Name, Text = "", AutoButtonColor = false,
+					Position = environment.UDim2.new((index - 1) / #tabs, 2, 0, 0),
+					Size = environment.UDim2.new(1 / #tabs, -4, 1, 0), BackgroundTransparency = selected and 0.78 or 0.96,
+					BorderSizePixel = 0, Parent = second})
+				theme.bind(button, "BackgroundColor3", selected and "Accent" or "Elevated")
+				utility.corner(button, 10)
+				local label = nova.label({Parent = button, Text = candidate.Title or candidate.Name,
+					Font = selected and nova.Font.Semi() or nova.Font.Medium(), Size = 12,
+					Box = environment.UDim2.fromScale(1, 1), AlignX = environment.Enum.TextXAlignment.Center,
+					Color = selected and "Text" or "Muted", Truncate = true})
+				button.MouseButton1Click:Connect(function() window:SelectTab(candidate) end)
+				tabButtons[#tabButtons + 1] = {Button = button, Label = label}
+			end
+		end
+		for index, name in ipairs(order) do
+			local button = utility.new("TextButton", {Name = name, Text = "", AutoButtonColor = false,
+				Position = environment.UDim2.new((index - 1) / #order, 2, 0, 0),
+				Size = environment.UDim2.new(1 / #order, -4, 1, 0), BackgroundTransparency = 1, Parent = top})
+			local bg = utility.new("Frame", {Name = "Selected", Size = environment.UDim2.fromScale(1, 1),
+				BackgroundTransparency = 1, BorderSizePixel = 0, Parent = button})
+			theme.bind(bg, "BackgroundColor3", "Accent")
+			utility.corner(bg, 10)
+			local icon = nova.icon({Parent = button, Icon = icons[name] or "circle", Size = 19,
+				Pos = environment.UDim2.fromScale(0.5, 0.5), Anchor = environment.Vector2.new(0.5, 0.5), Color = "Muted", Z = 3})
+			groupButtons[name] = {Button = button, Bg = bg, Icon = icon}
+			button.MouseEnter:Connect(function() window:ShowTip(name) end)
+			utility.leave(button, function() window:HideTip() end)
+			button.MouseButton1Click:Connect(function()
+				window:HideTip()
+				if groups[name] and groups[name][1] then window:SelectTab(groups[name][1]) end
+			end)
+		end
+		window.OnTabChanged = refresh
+		refresh(window.Current or window.TabList[1])
 	end
 
 	function class.TabGroup(window, name)
@@ -13673,12 +13741,12 @@ function NovaWindow.createClass(environment, nova)
 
 		local button = utility.new("TextButton", {
 			Name = "Launcher", Text = "", AutoButtonColor = false, BackgroundTransparency = 1,
-			Position = position, Size = environment.UDim2.fromOffset(54, 54), Visible = window.LauncherOn, ZIndex = 25, Parent = window.Gui,
+			Position = position, Size = environment.UDim2.fromOffset(81, 81), Visible = window.LauncherOn, ZIndex = 25, Parent = window.Gui,
 		})
 		local scale = utility.new("UIScale", {Parent = button})
 		window.LauncherBase = 1
 		local shadow = textures.image(button, "shadow9", {
-			Name = "Shadow", Position = environment.UDim2.fromOffset(-22, -14), Size = environment.UDim2.new(1, 44, 1, 46),
+			Name = "Shadow", Position = environment.UDim2.fromOffset(-28, -22), Size = environment.UDim2.new(1, 56, 1, 58),
 			SliceScale = 1, ImageTransparency = 0.5, ZIndex = 24,
 		})
 		local card = utility.new("Frame", {
@@ -13694,7 +13762,7 @@ function NovaWindow.createClass(environment, nova)
 
 		local glow = textures.image(card, "glow", {
 			Name = "Glow", AnchorPoint = environment.Vector2.new(0.5, 0.5), Position = environment.UDim2.fromScale(0.5, 0.5),
-			Size = environment.UDim2.fromOffset(90, 90), ImageTransparency = 0.85, ZIndex = 26,
+			Size = environment.UDim2.fromOffset(124, 124), ImageTransparency = 0.85, ZIndex = 26,
 		})
 		if glow then
 			if options.Logo and options.LogoGlow then
@@ -13711,10 +13779,10 @@ function NovaWindow.createClass(environment, nova)
 			Name = "Row", Size = environment.UDim2.fromScale(1, 1),
 			BackgroundTransparency = 1, ZIndex = 28, Parent = card,
 		})
-		local logo = utility.new("Frame", {Name = "Logo", Size = environment.UDim2.fromOffset(42, 42), BackgroundTransparency = 1,
+		local logo = utility.new("Frame", {Name = "Logo", Size = environment.UDim2.fromOffset(63, 63), BackgroundTransparency = 1,
 			AnchorPoint = environment.Vector2.new(0.5, 0.5), Position = environment.UDim2.fromScale(0.5, 0.5), ZIndex = 28, Parent = row})
 		if window.PulseMark then
-			window:_pulseMark(logo, 40, 29)
+			window:_pulseMark(logo, 60, 29)
 		elseif options.Logo then
 			utility.new("ImageLabel", {
 				Name = "Mark", BackgroundTransparency = 1, AnchorPoint = environment.Vector2.new(0.5, 0.5), Position = environment.UDim2.fromScale(0.5, 0.5),
@@ -13877,7 +13945,7 @@ function NovaWindow.createClass(environment, nova)
 
 		local width, height = launcher.AbsoluteSize.X, launcher.AbsoluteSize.Y
 		if width < 1 or height < 1 then
-			width, height = 150, 42
+			width, height = 81, 81
 		end
 
 		local position = launcher.Position
@@ -16982,10 +17050,10 @@ function NovaTab.createClass(environment, nova)
 		local card = utility.new("Frame", {Name = "Card", Size = environment.UDim2.new(1, 0, 0, 44), BorderSizePixel = 0,
 			BackgroundTransparency = 0.03, ClipsDescendants = true, ZIndex = 1, Parent = wrap})
 		theme.bind(card, "BackgroundColor3", "Surface")
-		utility.corner(card, 14)
+		utility.corner(card, 16)
 		section.CardGrad = utility.new("UIGradient", {Color = environment.ColorSequence.new(environment.Color3.new(1, 1, 1), environment.Color3.fromRGB(208, 210, 218)), Rotation = 90, Parent = card})
 		section.Card = card
-		section.Gloss = nova.Tex.image(card, "gloss9", {Name = "Gloss", Size = environment.UDim2.fromScale(1, 1), SliceScale = 1, ImageTransparency = 0.9, ZIndex = 1})
+		section.Gloss = nova.Tex.image(card, "gloss9", {Name = "Gloss", Size = environment.UDim2.fromScale(1, 1), SliceScale = 1, ImageTransparency = 0.96, ZIndex = 1})
 		section.Grain = nova.Tex.image(card, "grain", {Name = "Grain", Size = environment.UDim2.fromScale(1, 1), ImageTransparency = 0.94, ZIndex = 1})
 		section.Spot = nova.Tex.image(card, "glow", {Name = "Spot", AnchorPoint = environment.Vector2.new(0.5, 0.5), Size = environment.UDim2.fromOffset(300, 220), ImageTransparency = 1, ZIndex = 1})
 		if section.Spot then theme.bind(section.Spot, "ImageColor3", "Accent") end
@@ -17012,6 +17080,10 @@ function NovaTab.createClass(environment, nova)
 		stack:GetPropertyChangedSignal("AbsoluteSize"):Connect(section._sync)
 		local head = utility.new("Frame", {Name = "Head", Size = environment.UDim2.new(1, 0, 0, 44), BackgroundTransparency = 1, LayoutOrder = 0, ZIndex = 3, Parent = stack})
 		section.Head = head
+		local headRail = utility.new("Frame", {Name = "AccentRail", Position = environment.UDim2.fromOffset(0, 12),
+			Size = environment.UDim2.fromOffset(3, 20), BorderSizePixel = 0, ZIndex = 4, Parent = head})
+		theme.bind(headRail, "BackgroundColor3", "Accent")
+		utility.corner(headRail, environment.UDim.new(1, 0))
 		local titleX = 16
 		if options.Icon then
 			section.IconTile = nova.tile(head, {Name = "IconTile", Size = environment.UDim2.fromOffset(26, 26), Pos = environment.UDim2.new(0, 12, 0.5, 0),
@@ -23853,9 +23925,54 @@ function FarmRuntime.installRejoin(context, api)
 		if type(queue) ~= "function" then return false end
 		local key = state.key()
 		local prefix = key and string.format("script_key = %q\npcall(function() getgenv().script_key = %q end)\n", key, key) or ""
-		local source = prefix .. 'if not game:IsLoaded() then game.Loaded:Wait() end\ntask.wait(1)\nif getgenv().StaticMM2HubState then return end\nloadstring(game:HttpGet("offline://raw.githubusercontent.com/StaticZax/Loader/refs/heads/main/.lua"))()'
+		local source = prefix .. 'if not game:IsLoaded() then game.Loaded:Wait() end\ntask.wait(1)\nif getgenv().StaticMM2HubState then return end\nloadstring(game:HttpGet("https://raw.githubusercontent.com/usinglua/StaticHub/main/StaticHub.lua"))()'
 		return pcall(queue, source)
 	end
+	state.hopAt = -math.huge
+	state.hopBusy = false
+	local http = environment.game:GetService("HttpService")
+	local function hopLowPopulation()
+		if state.hopBusy or state.busy or not api.getEnabled() then return end
+		local cfg = context.configuration.farm
+		if cfg.hopLowPlayers ~= true then return end
+		local limit = math.clamp(math.floor(tonumber(cfg.hopPlayerLimit) or 2), 1, 12)
+		if #context.players:GetPlayers() > limit then return end
+		local now = environment.os.clock()
+		if now - state.hopAt < 90 then return end
+		state.hopAt, state.hopBusy = now, true
+		environment.task.spawn(function()
+			local candidates, cursor = {}, nil
+			for _ = 1, 3 do
+				local url = "offline://games.roblox.com/v1/games/" .. environment.game.PlaceId
+					.. "/servers/Public?sortOrder=Desc&excludeFullGames=true&limit=100"
+					.. (cursor and "&cursor=" .. cursor or "")
+				local ok, body = pcall(function() return environment.game:HttpGet(url) end)
+				if not ok then break end
+				local decoded, page = pcall(function() return http:JSONDecode(body) end)
+				if not decoded or type(page) ~= "table" or type(page.data) ~= "table" then break end
+				for _, server in ipairs(page.data) do
+					local playing, capacity = tonumber(server.playing) or 0, tonumber(server.maxPlayers) or 0
+					if server.id and server.id ~= environment.game.JobId and playing > limit and playing < capacity then
+						candidates[#candidates + 1] = server
+					end
+				end
+				cursor = page.nextPageCursor
+				if not cursor or #candidates >= 15 then break end
+			end
+			if #candidates > 0 and cfg.hopLowPlayers and api.getEnabled() then
+				local server = candidates[math.random(1, math.min(#candidates, 15))]
+				state.queue()
+				pcall(function() context.teleport:TeleportToPlaceInstance(environment.game.PlaceId, server.id, context.player) end)
+			end
+			state.hopBusy = false
+		end)
+	end
+	environment.task.spawn(function()
+		while context.isAlive() do
+			environment.task.wait(15)
+			pcall(hopLowPopulation)
+		end
+	end)
 	state.onKick = function(message)
 		pcall(function()
 			local webhook = rawget(globals, "__staticFarmWebhook")
@@ -24455,6 +24572,11 @@ function FarmRuntime.controls(context, api)
 	end
 	section:Toggle({Text = "Auto Farm", Default = false, Callback = api.setEnabled})
 	section:Toggle({Text = "Auto Rejoin on Kick", Default = settings.rejoin ~= false, Callback = function(value) settings.rejoin = not not value end})
+	section:Toggle({Text = "Перезаходить на другой сервер если мало игроков", Default = settings.hopLowPlayers == true,
+		Callback = function(value) settings.hopLowPlayers = value == true end})
+	section:Slider({Text = "Игроков на сервере для перезахода", Min = 1, Max = 12, Decimals = 0,
+		Default = math.clamp(tonumber(settings.hopPlayerLimit) or 2, 1, 12),
+		Callback = function(value) settings.hopPlayerLimit = math.clamp(math.floor(value), 1, 12) end})
 	for _, option in {{"Pick Up Gun", "PickGun", true}, {"Shoot Murderer on full bag", "ShootFull", true},
 		{"Auto-Respawn on full bag", "Respawn", false}, {"Avoid Murderer", "Avoid", false},
 		{"Kill all on full bag (murder role)", "KillAura", false}} do
@@ -34043,36 +34165,67 @@ end
 
 function GameEffects.applyLocal(state)
 	local env = state.context.environment
-	local rgb = state.presets[state.current]
+	local selected = state.unlockEnabled and state.current
 	local targets = {}
-	if rgb then
+	if selected then
 		for _, part in GameEffects.targets(state) do
 			if part:IsA("BasePart") and part.Parent then targets[part] = true end
 		end
 	end
-	for part, effect in state.attached do
-		if not targets[part] or not effect.Parent then
-			effect:Destroy()
+	for part, attached in state.attached do
+		if not targets[part] or attached.name ~= selected then
+			for _, object in ipairs(attached.objects) do if object.Parent then object:Destroy() end end
 			state.attached[part] = nil
 		end
 	end
 	for part in targets do
 		if state.attached[part] then continue end
-		local color = env.Color3.fromRGB(rgb[1], rgb[2], rgb[3])
-		local emitter = env.Instance.new("ParticleEmitter")
-		emitter.Name = "StaticLocalKnifeEffect"
-		emitter:SetAttribute("StaticFX", true)
-		emitter.Texture = "rbxasset://textures/particles/sparkles_main.dds"
-		emitter.Color = env.ColorSequence.new(color)
-		emitter.LightEmission = 0.65
-		emitter.Rate = 11
-		emitter.Lifetime = env.NumberRange.new(0.48, 0.9)
-		emitter.Speed = env.NumberRange.new(0.35, 0.9)
-		emitter.Size = env.NumberSequence.new(0.15, 0.03)
-		emitter.Transparency = env.NumberSequence.new(0.12, 1)
-		emitter.SpreadAngle = env.Vector2.new(160, 160)
-		emitter.Parent = part
-		state.attached[part] = emitter
+		local objects, source = {}, nil
+		pcall(function()
+			local storage = state.context.storage
+			for _, containerName in ipairs({"Effects", "EffectAssets", "KnifeEffects"}) do
+				local container = storage:FindFirstChild(containerName, true)
+				if container then source = container:FindFirstChild(selected, true) end
+				if source then break end
+			end
+			if source then
+				local visuals = source:GetDescendants()
+				table.insert(visuals, source)
+				for _, child in ipairs(visuals) do
+					if child:IsA("Attachment") then
+						local clone = child:Clone()
+						clone.Name = "StaticLocalKnifeEffect"
+						clone.Parent = part
+						objects[#objects + 1] = clone
+					elseif child:IsA("ParticleEmitter") and not child.Parent:IsA("Attachment") then
+						local clone = child:Clone()
+						clone.Name = "StaticLocalKnifeEffect"
+						clone.Parent = part
+						objects[#objects + 1] = clone
+					end
+				end
+			end
+		end)
+		if #objects == 0 then
+			local hash = 0
+			for index = 1, #selected do hash = (hash * 33 + string.byte(selected, index)) % 360 end
+			local color = env.Color3.fromHSV(hash / 360, 0.78, 1)
+			local emitter = env.Instance.new("ParticleEmitter")
+			emitter.Name = "StaticLocalKnifeEffect"
+			emitter:SetAttribute("StaticFX", true)
+			emitter.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+			emitter.Color = env.ColorSequence.new(color)
+			emitter.LightEmission = 0.65
+			emitter.Rate = 11
+			emitter.Lifetime = env.NumberRange.new(0.48, 0.9)
+			emitter.Speed = env.NumberRange.new(0.35, 0.9)
+			emitter.Size = env.NumberSequence.new(0.15, 0.03)
+			emitter.Transparency = env.NumberSequence.new(0.12, 1)
+			emitter.SpreadAngle = env.Vector2.new(160, 160)
+			emitter.Parent = part
+			objects[1] = emitter
+		end
+		state.attached[part] = {name = selected, objects = objects}
 	end
 end
 
@@ -34085,6 +34238,7 @@ function GameEffects.unlock(state)
 		end
 	end
 	local ok, changed = pcall(function()
+		if profile.Effects.Owned == nil then profile.Effects.Owned = {} end
 		local owned = profile.Effects.Owned
 		if type(owned) ~= "table" then return false end
 		local count = 0
@@ -34136,27 +34290,40 @@ function GameEffects.collectKeys(state)
 		local effects = sync and environment.require(sync).Effects
 		if not effects then return end
 		for key, entry in pairs(effects) do
-			if type(key) == "string" and type(entry) == "table" then add(key) end
+			if type(entry) == "table" then
+				if type(key) == "string" then add(key)
+				elseif type(entry.Name) == "string" then add(entry.Name) end
+			end
 		end
 	end)
+	table.sort(state.keys)
 	return #state.keys
 end
 
 function GameEffects.installUnlock(state)
 	local environment = state.context.environment
-	state.keys, state.unlockEnabled, state.profile = {}, false, nil
+	state.keys, state.unlockEnabled, state.profile, state.attached = {}, false, nil, {}
 	pcall(function()
 		state.profile = environment.require(state.context.storage.Modules.ProfileData)
 		GameEffects.collectKeys(state)
 	end)
+	state.current = state.keys[1]
 	state.context.section:Toggle({Text = "Give all effects", Default = false, Callback = function(value)
 		state.unlockEnabled = value == true
-		if not state.unlockEnabled then return end
+		if not state.unlockEnabled then GameEffects.applyLocal(state); return end
 		if not state.profile then
 			pcall(function() state.profile = environment.require(state.context.storage.Modules.ProfileData) end)
 		end
-		if #state.keys == 0 then GameEffects.collectKeys(state) end
+		if #state.keys == 0 then
+			GameEffects.collectKeys(state)
+			if state.effectDropdown and #state.keys > 0 then
+				state.effectDropdown:SetOptions(state.keys)
+				state.effectDropdown:Set(state.keys[1], true)
+			end
+		end
+		state.current = state.current or state.keys[1]
 		local ok = GameEffects.unlock(state)
+		GameEffects.applyLocal(state)
 		if ok and not state.refreshed then
 			state.refreshed = true
 			pcall(GameEffects.refreshInventory, state)
@@ -34168,6 +34335,10 @@ function GameEffects.installUnlock(state)
 		state.unlockLoop = state.context.connect(state.context.runService.Heartbeat, function()
 			if not state.unlockEnabled then return end
 			local now = environment.os.clock()
+			if now - (state.previewAt or 0) >= 0.5 then
+				state.previewAt = now
+				pcall(GameEffects.applyLocal, state)
+			end
 			if now - (state.unlockedAt or 0) < 3 then return end
 			state.unlockedAt = now
 			if not state.profile then
@@ -34177,15 +34348,23 @@ function GameEffects.installUnlock(state)
 			GameEffects.unlock(state)
 		end)
 	end})
+	state.effectDropdown = state.context.section:Dropdown({Text = "Локальный эффект на ноже", Options = #state.keys > 0 and state.keys or {"Нет эффектов"},
+		Default = state.current or "Нет эффектов", Callback = function(value)
+			if value == "Нет эффектов" then return end
+			state.current = value
+			if state.unlockEnabled then GameEffects.applyLocal(state) end
+		end})
 end
 
 function GameEffects.install(context)
 	local state = {context = context, alive = true, keys = {}}
 	context.section:Header("Knife Effects")
 	GameEffects.installUnlock(state)
-	context.section:Note({Text = "Добавляет доступные эффекты в локальное меню Effects, сохраняя текущие предметы. Отображение на ноже зависит от выбранного эффекта и проверки сервером."})
+	context.section:Note({Text = "Выдача и отображение эффектов локальные. Выбери эффект выше: скрипт покажет его на ноже и на поясе; если ресурс эффекта недоступен, покажет цветные частицы."})
 	return state, function()
 		state.alive = false
+		state.unlockEnabled = false
+		GameEffects.applyLocal(state)
 	end
 end
 
@@ -54621,6 +54800,7 @@ function StaticApplication.create(environment, parent, versions)
 		window = window, translation = translation, weaponSkins = weaponSkins,
 		preset = globals.__staticBakedCfg, inputService = inputService,
 		visSnap = function() return VisualWorld.snapshot(visualWorld) end, visApply = function(data) VisualWorld.applySnapshot(visualWorld, data) end})
+	window:UseTopNavigation()
 	environment.getgenv().__staticFovOK = function(character)
 		return FovTarget.isInside({configuration = settings, workspace = workspace}, character)
 	end
