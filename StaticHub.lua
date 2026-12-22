@@ -3907,7 +3907,7 @@ function Configuration.defaults(versions)
 		fly = {on = false, key = "", speed = 60, method = "Classic"},
 		fakepos = {on = false, mode = "Orbit", rate = 6, amp = 3, face = true},
 		xray = {on = false, strength = 0.7},
-		farm = {method = "Under Map", speed = 26, fastSpeed = 30, tpSpeed = 30, tpDelay = 3,
+		farm = {method = "Under Map", safePosition = true, speed = 26, fastSpeed = 30, tpSpeed = 30, tpDelay = 3,
 			rejoin = true, zShoot = false, zKill = false, zFling = false},
 		trade = {value = false},
 		ui = {theme = "iOS", font = "Gotham", transparency = 0, stretch = 0, size = 1, lang = "en"},
@@ -11771,9 +11771,14 @@ function NovaWindow.createClass(environment, nova)
 		local mark = utility.new("Frame", {Name = "PulseMark", BackgroundTransparency = 1, ZIndex = z,
 			AnchorPoint = environment.Vector2.new(0.5, 0.5), Position = environment.UDim2.fromScale(0.5, 0.5),
 			Size = environment.UDim2.fromOffset(size, size), Parent = parent})
-		local vertices = {{0.50, 0.06}, {0.88, 0.28}, {0.88, 0.72}, {0.50, 0.94}, {0.12, 0.72}, {0.12, 0.28}, {0.50, 0.06}, {0.50, 0.29}, {0.70, 0.39}, {0.70, 0.61}, {0.50, 0.71}, {0.30, 0.61}, {0.30, 0.39}, {0.50, 0.29}}
-		for index = 1, #vertices - 1 do
-			local a, b = vertices[index], vertices[index + 1]
+		-- A held, flat signal framed by two fixed rails.
+		local segments = {
+			{{0.15, 0.23}, {0.15, 0.77}}, {{0.85, 0.23}, {0.85, 0.77}},
+			{{0.25, 0.50}, {0.43, 0.50}}, {{0.57, 0.50}, {0.75, 0.50}},
+			{{0.50, 0.29}, {0.50, 0.43}}, {{0.50, 0.57}, {0.50, 0.71}},
+		}
+		for _, segment in segments do
+			local a, b = segment[1], segment[2]
 			local dx, dy = b[1] - a[1], b[2] - a[2]
 			local line = utility.new("Frame", {BorderSizePixel = 0, ZIndex = z, Parent = mark,
 				AnchorPoint = environment.Vector2.new(0.5, 0.5), Position = environment.UDim2.fromScale((a[1] + b[1]) / 2, (a[2] + b[2]) / 2),
@@ -11781,6 +11786,11 @@ function NovaWindow.createClass(environment, nova)
 			utility.corner(line, environment.UDim.new(1, 0))
 			theme.bind(line, "BackgroundColor3", "Accent")
 		end
+		local core = utility.new("Frame", {BorderSizePixel = 0, ZIndex = z + 1, Parent = mark,
+			AnchorPoint = environment.Vector2.new(0.5, 0.5), Position = environment.UDim2.fromScale(0.5, 0.5),
+			Size = environment.UDim2.fromOffset(stroke * 2.2, stroke * 2.2)})
+		utility.corner(core, environment.UDim.new(1, 0))
+		theme.bind(core, "BackgroundColor3", "Accent")
 	end
 
 	function class._buildSidebar(window, options)
@@ -17805,6 +17815,7 @@ function Translation.create()
 			["Fake Korblox"] = "Фейк Korblox",
 			["Fall"] = "Падение",
 			["Farm Method"] = "Метод фарма",
+			["Safe Position (16 speed)"] = "Безопасная позиция (скорость 16)",
 			["Farm Speed"] = "Скорость фарма",
 			["Farm"] = "Фарм",
 			["Farm, mobile & more"] = "Фарм, мобилка и др.",
@@ -23058,6 +23069,7 @@ function FarmMotion.choose(context, state, motion, position, murderer, now)
 end
 
 function FarmMotion.jump(context, motion, root, destination, forced, now)
+	if context.configuration.farm.safePosition ~= false then return false end
 	if not forced and (destination - root.Position).Magnitude <= 1000 then return false end
 	root.CFrame = context.environment.CFrame.new(destination)
 	root.AssemblyLinearVelocity, root.AssemblyAngularVelocity = context.environment.Vector3.zero, context.environment.Vector3.zero
@@ -23220,7 +23232,8 @@ end
 function FarmMotion.fast(context, state, motion, options)
 	local now, root, velocity, gyro, character = options.time, options.root, options.velocity, options.gyro, options.character
 	local gun, murderer = options.gun, options.murderer
-	local speed = math.clamp(tonumber(context.configuration.farm.fastSpeed) or 30, 8, 32)
+	local speed = context.configuration.farm.safePosition ~= false and 16
+		or math.clamp(tonumber(context.configuration.farm.fastSpeed) or 30, 8, 32)
 	local coin = motion.coin
 	if coin and coin ~= gun and (not FarmState.validCoin(context, state, coin) or motion.pending[coin]) then
 		if not FarmState.validCoin(context, state, coin) then motion.got += 1 end
@@ -24028,6 +24041,7 @@ function FarmRuntime.tick(context, state, motion, runtime, delta)
 	local gun = motion.gunTarget
 	if gun and (not gun.Parent or not state.pickGun) then motion.gunTarget, gun = nil, nil end
 	local method = context.configuration.farm.method
+	if context.configuration.farm.safePosition ~= false then method = "Fast" end
 	if method ~= "Teleport" and method ~= "Fast" then method = "Under Map" end
 	local aim = zombieTarget and rawget(globals, "__staticAimX")
 	local zombieReady = zombieTarget and type(aim) == "table" and aim.alive and type(aim.ready) == "function" and aim.ready() and now >= (motion.zSkip or 0)
@@ -24448,6 +24462,8 @@ function FarmRuntime.controls(context, api)
 	section:Dropdown({Text = "Farm Method", Options = {{code = "Under Map", label = "Under Map"},
 		{code = "Teleport", label = "Teleport"}, {code = "Fast", label = "Fast"}}, Default = settings.method or "Under Map",
 		Callback = function(value) if value == "Under Map" or value == "Teleport" or value == "Fast" then settings.method = value end end})
+	section:Toggle({Text = "Safe Position (16 speed)", Default = settings.safePosition ~= false,
+		Callback = function(value) settings.safePosition = not not value end})
 	for _, option in {{"Farm Speed", "speed", 8, 30, 26}, {"Teleport Speed", "tpSpeed", 10, 36, 30}, {"Fast Speed", "fastSpeed", 8, 32, 30}} do
 		section:Slider({Text = option[1], Min = option[3], Max = option[4], Decimals = 0,
 			Default = math.clamp(tonumber(settings[option[2]]) or option[5], option[3], option[4]),
