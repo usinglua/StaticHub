@@ -34363,6 +34363,12 @@ end
 
 function GameEffects.installUnlock(state)
 	local environment = state.context.environment
+	local function effectOptions(keys)
+		local options = {}
+		for _, key in ipairs(keys) do options[#options + 1] = {code = key, label = key} end
+		if #options == 0 then options[1] = {code = "Нет эффектов", label = "Нет эффектов"} end
+		return options
+	end
 	state.keys, state.unlockEnabled, state.profile, state.attached = {}, false, nil, {}
 	pcall(function()
 		state.profile = environment.require(state.context.storage.Modules.ProfileData)
@@ -34378,8 +34384,8 @@ function GameEffects.installUnlock(state)
 		if #state.keys == 0 then
 			GameEffects.collectKeys(state)
 			if state.effectDropdown and #state.keys > 0 then
-				state.effectDropdown:SetOptions(state.keys)
-				state.effectDropdown:Set(state.keys[1], true)
+				state.effectDropdown.SetOptions(effectOptions(state.keys))
+				state.effectDropdown.SetSilent(state.keys[1])
 			end
 		end
 		state.current = state.current or state.keys[1]
@@ -34409,7 +34415,7 @@ function GameEffects.installUnlock(state)
 			GameEffects.unlock(state)
 		end)
 	end})
-	state.effectDropdown = state.context.section:Dropdown({Text = "Локальный эффект на ноже", Options = #state.keys > 0 and state.keys or {"Нет эффектов"},
+	state.effectDropdown = state.context.section:Dropdown({Text = "Локальный эффект на ноже", Options = effectOptions(state.keys),
 		Default = state.current or "Нет эффектов", Callback = function(value)
 			if value == "Нет эффектов" then return end
 			state.current = value
