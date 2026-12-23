@@ -9849,6 +9849,10 @@ function NovaTheme.create(environment, utility, refresh)
 	end
 
 	local function apply(filter, name)
+		for object in environment.pairs(theme.registry) do
+			if object.Parent then theme.applyOne(object, filter) end
+		end
+		if true then return end
 		refresh.run("theme:" .. environment.tostring(name or "all"), function(object)
 			theme.applyOne(object, filter)
 		end, function()
@@ -9952,13 +9956,8 @@ local NovaFont = {}
 function NovaFont.create(environment, utility, refresh)
 	local cache = {}
 	local font = {
-		name = "Builder Sans", id = "BuilderSans",
-		Families = {
-			{"Builder Sans", "BuilderSans"}, {"Montserrat", "Montserrat"}, {"Nunito", "Nunito"},
-			{"Roboto", "Roboto"}, {"Ubuntu", "Ubuntu"}, {"Titillium Web", "TitilliumWeb"},
-			{"Josefin Sans", "JosefinSans"}, {"Jura", "Jura"}, {"Source Sans", "SourceSansPro"},
-			{"Oswald", "Oswald"}, {"Roboto Mono", "RobotoMono"}, {"Michroma", "Michroma"},
-		},
+		name = "Roboto", id = "Roboto",
+		Families = {{"Roboto", "Roboto"}},
 	}
 
 	function font.get(weight, style)
@@ -15461,6 +15460,7 @@ function NovaWindow.createClass(environment, nova)
 	end
 
 	function class._resize(window, target)
+		local lastResizeAt = 0
 		local isResizing, start, originalSize, origin, startedInput
 		target.InputBegan:Connect(function(input)
 			if not nova.U.isClick(input) then
@@ -15488,6 +15488,9 @@ function NovaWindow.createClass(environment, nova)
 				return
 			end
 
+			local now = environment.os.clock()
+			if now - lastResizeAt < 1 / 30 then return end
+			lastResizeAt = now
 			local scale = environment.math.max(window.Scale.Scale, 0.1)
 			local delta = (input.Position - start) / scale
 			local minimumX, minimumY = window.MinSize.X, window.MinSize.Y
@@ -18987,6 +18990,11 @@ function Translation.create()
 
 	function translator.tr(value)
 		local dictionary = translator.data[translator.lang]
+		if translator.lang == "en" then
+			for _, data in pairs(translator.data) do
+				for english, translated in pairs(data) do if translated == value then return english end end
+			end
+		end
 		return dictionary and dictionary[value] or value
 	end
 
@@ -49041,7 +49049,7 @@ function StaticApplication.Mobile.button(state, item)
 		if current then return end
 		current, origin, start, moved = input, input.Position, button.Position, false
 		state.flash[item.key] = environment.os.clock() + 0.18
-		StaticApplication.Mobile.pulse(state, item.key)
+		-- No transient highlight on action buttons.
 		local point = environment.Vector2.new(input.Position.X, input.Position.Y)
 		doubleTap = context.configuration.uis.dtap == true and lastTime ~= nil and environment.os.clock() - lastTime < 0.33
 			and (point - lastPosition).Magnitude < 48
@@ -49108,15 +49116,14 @@ function StaticApplication.Mobile.paint(state)
 		local flash = (tonumber(state.flash[item.key]) or 0) > environment.os.clock()
 		local design = settings.uis.style
 		local tokens = context.nova and context.nova.Theme and context.nova.Theme.tokens or nil
-		local idle = design == "Glass" and environment.Color3.fromRGB(198, 206, 222)
-			or design == "Compact" and (tokens and tokens.Accent or environment.Color3.fromRGB(28, 28, 32))
-			or environment.Color3.fromRGB(28, 28, 32)
-		local activeColor = StaticApplication.Mobile.highlight(settings, environment)
+		local idle = tokens.Background
+		local activeColor = tokens.Accent
 		local signature = tostring(selected) .. tostring(unavailable) .. tostring(design) .. tostring(idle)
 			.. tostring(flash) .. tostring(activeColor)
 		if state.painted[item.key] == signature then continue end
 		state.painted[item.key] = signature
-		local color = (selected or flash) and activeColor or idle
+		local color = selected and activeColor or idle
+		button.TextColor3 = selected and tokens.OnAccent or tokens.Text
 		local nova = context.nova
 		if nova then
 			nova.Motion.tween(button, environment.TweenInfo.new(0.16, environment.Enum.EasingStyle.Quad, environment.Enum.EasingDirection.Out),
@@ -49243,12 +49250,6 @@ function StaticApplication.Mobile.install(context)
 	section:Button({Text = "Reset UIS Position", Callback = function() table.clear(settings.mobile.pos); StaticApplication.Mobile.refresh(state) end})
 	section:Header("Lock")
 	section:Toggle({Text = "Double Tap Lock", Default = settings.uis.dtap == true, Callback = function(value) settings.uis.dtap = value end})
-	section:Colorpicker({Text = "Button Highlight Color", Default = StaticApplication.Mobile.highlight(settings, environment),
-		Callback = function(color)
-			if not color then return end
-			settings.uis.glow = {r = math.floor(color.R * 255 + 0.5), g = math.floor(color.G * 255 + 0.5), b = math.floor(color.B * 255 + 0.5)}
-			StaticApplication.Mobile.paint(state)
-		end})
 	section:Button({Text = "Lock All Buttons", Callback = function()
 		for _, item in StaticApplication.Mobile.buttons do settings.uis.lock[item.key] = true end
 		StaticApplication.Mobile.refresh(state)
@@ -49256,7 +49257,7 @@ function StaticApplication.Mobile.install(context)
 	section:Button({Text = "Unlock All Buttons", Callback = function() table.clear(settings.uis.lock); StaticApplication.Mobile.refresh(state) end})
 	StaticApplication.Mobile.hud(state)
 	local globals = environment.getgenv()
-	globals.__staticSyncUIS = function() StaticApplication.Mobile.refresh(state) end
+	globals.__staticSyncUIS = function() StaticApplication.Mobile.refresh(state); StaticApplication.Mobile.paint(state) end
 	globals.__staticRefreshBtnStyles = globals.__staticSyncUIS
 	table.insert(context.applyHooks, globals.__staticSyncUIS)
 	StaticApplication.Mobile.refresh(state)
@@ -49315,6 +49316,15 @@ function StaticApplication.Trolly.position(state)
 	local context = state.context
 	local environment, workspace = context.environment, context.workspace
 	local regular = workspace:FindFirstChild("RegularLobby")
+	local lobbyRoot = regular or workspace:FindFirstChild("Lobby")
+	if lobbyRoot then
+		for _, candidate in ipairs(lobbyRoot:GetDescendants()) do
+			if candidate.Name:lower():find("nikilis", 1, true) then
+				local part = candidate:IsA("BasePart") and candidate or candidate:FindFirstChild("HumanoidRootPart") or candidate:FindFirstChild("Head")
+				if part and part:IsA("BasePart") then return part.Position + part.CFrame.RightVector * 5, StaticApplication.Trolly.horizontal(environment, part.CFrame.LookVector) or environment.Vector3.new(0,0,-1) end
+			end
+		end
+	end
 
 	if regular then
 		local board = regular:FindFirstChild("RadioBoard")
@@ -54376,66 +54386,38 @@ function StaticApplication.installAppearance(context)
 	local interface = section("Interface", "layout-panel-left")
 	refs.scale = add(interface, "Slider", {Text = "UI scale", Min = 0.6, Max = 1.4, Decimals = 2,
 		Default = window.UserScale, Suffix = "x", Callback = function() end, Released = function(value) window:SetScale(value) end})
-	refs.autofit = add(interface, "Toggle", {Text = "Fit to screen", Default = window.AutoFit,
-		Callback = function(value) window:SetAutoFit(value) end})
-	refs.radius = add(interface, "Slider", {Text = "Corner radius", Min = 0, Max = 2, Decimals = 2,
-		Default = tonumber(window.State.get("radius", 1)) or 1, Suffix = "x", Callback = function(value) window:SetCornerRadius(value) end})
-	refs.textScale = add(interface, "Slider", {Text = "Text size", Min = 0.85, Max = 1.25, Decimals = 2,
-		Default = tonumber(window.State.get("textScale", 1)) or 1, Suffix = "x", Callback = function(value) window:SetTextScale(value) end})
-	local fonts = {}
-	for _, family in ipairs(nova.Font.Families) do table.insert(fonts, family[1]) end
-	refs.font = add(interface, "Dropdown", {Text = "Font", Options = fonts, Default = nova.Font.name, Callback = function(value) window:SetFont(value) end})
 	refs.opacity = add(interface, "Slider", {Text = "Window opacity", Min = 0.5, Max = 1, Decimals = 2,
 		Default = window.Opacity, Callback = function(value) window:SetOpacity(value) end})
-	refs.sidebarWidth = add(interface, "Slider", {Text = "Sidebar width", Min = 188, Max = 340, Decimals = 0,
-		Default = window.ExpandedWidth, Suffix = " px", Callback = function() end, Released = function(value) window:SetSidebarWidth(value) end})
-	window.OnSidebarWidth = function(value) if refs.sidebarWidth then refs.sidebarWidth:SetSilent(value) end end
-	refs.density = add(interface, "Dropdown", {Text = "Sidebar density", Options = nova.WindowClass.Densities,
-		Default = window.Density, Callback = function(value) window:SetDensity(value) end})
-	refs.compact = add(interface, "Toggle", {Text = "Compact sidebar", Default = window.SidebarCollapsed == true,
-		Callback = function(value) window:SetSidebarCollapsed(value) end})
-	window.OnSidebarChanged = function(value) if refs.compact then refs.compact:SetSilent(value) end end
-	refs.groupLabels = add(interface, "Toggle", {Text = "Group labels", Default = window.GroupLabels ~= false,
-		Callback = function(value) window:SetGroupLabels(value) end})
-	window.OnGroupLabels = function(value) if refs.groupLabels then refs.groupLabels:SetSilent(value) end end
-
 	local theme = section("Theme", "palette")
 	local day = window.State.get("dayTheme", false) == true
 	local function applyDay()
 		local color = Color3.new(day and 1 or 0, day and 1 or 0, day and 1 or 0)
 		window.State.set("dayTheme", day)
-		window:SetPanelColor(color)
-		window:SetAccent(Color3.new(day and 0 or 1, day and 0 or 1, day and 0 or 1))
-		nova.Theme.setMany({OnAccent = color})
+		window.PanelColor = color
+		window.State.set("panel", color:ToHex())
+		local tokens = nova.Theme.panelFrom(color)
+		tokens.Accent = Color3.new(day and 0 or 1, day and 0 or 1, day and 0 or 1)
+		tokens.OnAccent = color
+		nova.Theme.setMany(tokens)
+		window:_applyBackground()
 		window:SetBackgroundIntensity(0)
 		window:SetOpacity(1)
-		task.delay(0.1, function() if getgenv().__staticSyncUIS then getgenv().__staticSyncUIS() end end)
+		if getgenv().__staticSyncUIS then getgenv().__staticSyncUIS() end
 	end
-	window:AddHeaderButton({Name = "DayNight", Icon = "sun-moon", Callback = function() day = not day; applyDay() end})
+	refs.background = add(theme, "Dropdown", {Text = "Background", Options = {"Black", "White"}, Default = day and "White" or "Black", Callback = function(value) day = value == "White"; applyDay() end})
+	add(theme, "Toggle", {Text = "Winter theme", Default = window:IsHalloween(), Callback = function(value) window:SetHalloween(value); applyDay() end})
+	window:SetAutoFit(true)
+	window:SetCornerRadius(0.9)
+	window:SetTextScale(0.95)
+	window:SetFont("Roboto")
+	window:SetBlur(false)
 	applyDay()
-	refs.cards = add(theme, "Dropdown", {Text = "Card style", Options = nova.WindowClass.CardStyles, Default = window.CardStyle,
-		Callback = function(value) window:SetCardStyle(value) end})
-	local backgrounds = {}
-	for _, style in ipairs(nova.WindowClass.BackgroundStyles) do
-		if style == "Halloween" then table.insert(backgrounds, {code = style, label = "Winter"})
-		else table.insert(backgrounds, style) end
-	end
-	refs.background = add(theme, "Dropdown", {Text = "Background", Options = backgrounds, Default = window.BgStyle,
-		Callback = function(value)
-			window:SetBackground(value)
-			if refs.halloween then refs.halloween:SetSilent(window:IsHalloween()) end
-		end})
-	refs.backgroundIntensity = add(theme, "Slider", {Text = "Background intensity", Min = 0, Max = 1.5, Decimals = 2,
-		Default = window.BgIntensity, Callback = function(value) window:SetBackgroundIntensity(value) end})
-	refs.blur = add(theme, "Toggle", {Text = "Blur behind menu", Default = window.BlurEnabled, Callback = function(value) window:SetBlur(value) end})
-
 	local behavior = section("Behavior", "sliders-horizontal")
+	window.BehaviorSection = behavior
 	refs.motion = add(behavior, "Toggle", {Text = "Animations", Default = nova.Motion.enabled, Callback = function(value) window:SetMotion(value) end})
 	refs.sounds = add(behavior, "Toggle", {Text = "Interface sounds", Default = nova.Sound.enabled, Callback = function(value) window:SetSounds(value) end})
 	refs.volume = add(behavior, "Slider", {Text = "Sound volume", Min = 0, Max = 1, Decimals = 2,
 		Default = nova.Sound.volume, Callback = function(value) window:SetVolume(value) end})
-	refs.tips = add(behavior, "Toggle", {Text = "Tooltips", Default = window.TooltipsOn, Callback = function(value) window:SetTooltips(value) end})
-	refs.launcher = add(behavior, "Toggle", {Text = "Launcher button", Default = window.LauncherOn, Callback = function(value) window:SetLauncher(value) end})
 	window.SyncAppearance = function()
 		local values = {scale = window.UserScale, autofit = window.AutoFit, radius = tonumber(window.State.get("radius", 1)) or 1,
 			textScale = tonumber(window.State.get("textScale", 1)) or 1, font = nova.Font.name, opacity = window.Opacity,
@@ -54451,7 +54433,12 @@ function StaticApplication.installAppearance(context)
 		if refs.palette then pcall(refs.palette.SetSilent, refs.palette, selectedPreset()) end
 	end
 	add(behavior, "Button", {Text = "Reset appearance", Icon = "rotate-ccw", DoubleClick = true, Callback = function()
-		window:ResetAppearance()
+		window:SetScale(1)
+		window:SetAutoFit(true)
+		window:SetCornerRadius(0.9)
+		window:SetTextScale(0.95)
+		window:SetFont("Roboto")
+		applyDay()
 		window:SyncAppearance()
 		window:Notify({Title = translation.tr("Appearance reset"), Kind = "success"})
 	end})
@@ -54510,25 +54497,27 @@ function StaticApplication.installGeneral(context)
 			virtualUser:ClickButton2(environment.Vector2.new())
 		end)
 	end)
-	context.section:Header("General", "Left")
-	context.section:Toggle({Text = "Anti AFK", Default = context.defaults.afk.on,
+	local visual = context.visualSection or context.section
+	local playerSection = context.playerSection or context.section
+	playerSection:Sub("General")
+	playerSection:Toggle({Text = "Anti AFK", Default = context.defaults.afk.on,
 		Callback = function(enabled) settings.afk.on = enabled end})
-	context.section:Slider({Text = "Screen Stretch", Min = 0, Max = 100,
+	visual:Slider({Text = "Screen Stretch", Min = 0, Max = 100,
 		Default = math.floor((context.defaults.ui.stretch or 0) + 0.5), Decimals = 0, Suffix = "%",
 		Callback = function(value) settings.ui.stretch = value end})
-	context.section:Toggle({Text = "Trolly NPC", Default = type(context.defaults.npc) ~= "table" or context.defaults.npc.on ~= false,
+	visual:Toggle({Text = "Trolly NPC", Default = type(context.defaults.npc) ~= "table" or context.defaults.npc.on ~= false,
 		Callback = function(enabled)
 			if type(settings.npc) ~= "table" then settings.npc = {} end
 			settings.npc.on = enabled
 			local npc = environment.getgenv().__staticNpc
 			if npc then npc.setOn(enabled) end
 		end})
-	context.section:Toggle({Text = "Trolly Dances", Default = type(context.defaults.npc) ~= "table" or context.defaults.npc.dances ~= false,
+	visual:Toggle({Text = "Trolly Dances", Default = type(context.defaults.npc) ~= "table" or context.defaults.npc.dances ~= false,
 		Callback = function(enabled)
 			if type(settings.npc) ~= "table" then settings.npc = {} end
 			settings.npc.dances = enabled
 		end})
-	context.section:Slider({Text = "Trolly Volume", Min = 0, Max = 100,
+	visual:Slider({Text = "Trolly Volume", Min = 0, Max = 100,
 		Default = type(context.defaults.npc) == "table" and tonumber(context.defaults.npc.volume) or 100,
 		Decimals = 0, Suffix = "%", Callback = function(value)
 			if type(settings.npc) ~= "table" then settings.npc = {} end
@@ -54537,7 +54526,7 @@ function StaticApplication.installGeneral(context)
 			if npc then npc.setVolume(value) end
 		end})
 	if context.window then
-		context.section:Button({Text = "Unload hub", DoubleClick = true, Callback = function()
+		context.window.BehaviorSection:Button({Text = "Unload hub", DoubleClick = true, Callback = function()
 			environment.task.defer(function() context.window:Destroy() end)
 		end})
 	end
@@ -54685,7 +54674,7 @@ function StaticApplication.create(environment, parent, versions)
 		section = general, translation = translation, window = window, hub = hub})
 	pcall(StaticApplication.installAppearance, {window = window, nova = nova, hub = hub, translation = translation})
 	StaticApplication.installGeneral({environment = environment, configuration = settings, defaults = defaults,
-		section = general, connect = connect, player = players.LocalPlayer, runService = runService,
+		section = general, playerSection = main, visualSection = hub.NovaTabs.Visuals:Section({Title = "Lobby", Sub = "Random"}), connect = connect, player = players.LocalPlayer, runService = runService,
 		workspace = workspace, window = window})
 	context.stopTrolly = StaticApplication.Trolly.install({environment = environment, configuration = settings,
 		players = players, player = players.LocalPlayer, workspace = workspace, runService = runService,
