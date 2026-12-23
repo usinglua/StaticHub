@@ -210,6 +210,7 @@ function Layout.create()
 			["Troll Fun/Music:*"] = {"Music", "Boombox"},
 			["Troll Fun/Wall Hop"] = {"Player"},
 			["Visuals/*"] = {"Visuals", "Effects"},
+			["Visuals/World:*"] = {"Visuals", "World"},
 			["Visuals/Auras:*"] = {"Visuals", "Auras"},
 			["Visuals/Extras"] = {"Visuals", "ESP"},
 			["Visuals/Optimizer"] = {"Settings", "Performance"},
@@ -605,6 +606,7 @@ function StaticTab.create(environment, hub, name, icon, context)
 		end
 	end
 	function tab.LastSection() return section end
+	function tab.UseSection(_, value) section = value end
 	function tab.Sub(_, sub)
 		tab._curSub, tab._navSub = sub, sub
 		section, side = nil, 1
@@ -15460,6 +15462,8 @@ function NovaWindow.createClass(environment, nova)
 	end
 
 	function class._resize(window, target)
+		local preview = nova.U.new("Frame", {Name = "ResizePreview", BackgroundTransparency = 1, BorderSizePixel = 0, Visible = false, ZIndex = 100, Parent = window.Root.Parent})
+		nova.U.stroke(preview, nova.Theme.tokens.Accent, 2, 0.1)
 		local lastResizeAt = 0
 		local isResizing, start, originalSize, origin, startedInput
 		target.InputBegan:Connect(function(input)
@@ -15468,6 +15472,10 @@ function NovaWindow.createClass(environment, nova)
 			end
 
 			isResizing = true
+			preview.AnchorPoint = window.Root.AnchorPoint
+			preview.Position = window.Root.Position
+			preview.Size = environment.UDim2.fromOffset(window.Root.AbsoluteSize.X, window.Root.AbsoluteSize.Y)
+			preview.Visible = true
 			start = input.Position
 			originalSize = window.Root.AbsoluteSize / environment.math.max(window.Scale.Scale, 0.1)
 			origin = window.Root.Position
@@ -15477,6 +15485,9 @@ function NovaWindow.createClass(environment, nova)
 			connection = input.Changed:Connect(function()
 				if input.UserInputState == environment.Enum.UserInputState.End then
 					isResizing = false
+					preview.Visible = false
+					window.Root.Size = environment.UDim2.fromOffset(window.Size.X, window.Size.Y)
+					window.Root.Position = preview.Position
 					connection:Disconnect()
 					window:_finishResize()
 				end
@@ -15508,10 +15519,10 @@ function NovaWindow.createClass(environment, nova)
 			local width = environment.math.max(minimumX, originalSize.X + delta.X)
 			local height = environment.math.max(minimumY, originalSize.Y + delta.Y)
 			window.Size = environment.Vector2.new(width, height)
-			window.Root.Size = environment.UDim2.fromOffset(width, height)
+			preview.Size = environment.UDim2.fromOffset(width * window.Scale.Scale, height * window.Scale.Scale)
 
 			local actualScale = window.Scale.Scale
-			window.Root.Position = environment.UDim2.new(origin.X.Scale, origin.X.Offset + (width - originalSize.X) * actualScale / 2,
+			preview.Position = environment.UDim2.new(origin.X.Scale, origin.X.Offset + (width - originalSize.X) * actualScale / 2,
 				origin.Y.Scale, origin.Y.Offset + (height - originalSize.Y) * actualScale / 2)
 		end, window.Conns)
 	end
@@ -18988,14 +18999,16 @@ function Translation.create()
 		}},
 	}
 
-	function translator.tr(value)
-		local dictionary = translator.data[translator.lang]
-		if translator.lang == "en" then
-			for _, data in pairs(translator.data) do
-				for english, translated in pairs(data) do if translated == value then return english end end
-			end
+	local englishSources = {}
+	for _, dictionary in pairs(translator.data) do
+		for english, translated in pairs(dictionary) do
+			if type(translated) == "string" and englishSources[translated] == nil then englishSources[translated] = english end
 		end
-		return dictionary and dictionary[value] or value
+	end
+	function translator.tr(value)
+		local source = englishSources[value] or value
+		local dictionary = translator.data[translator.lang]
+		return dictionary and dictionary[source] or source
 	end
 
 	function translator.bind(instance, source, property)
@@ -54498,8 +54511,10 @@ function StaticApplication.installGeneral(context)
 		end)
 	end)
 	local visual = context.visualSection or context.section
+	visual:Sub("World")
+	visual:Group({Title = "Lobby", Side = "Left"})
 	local playerSection = context.playerSection or context.section
-	playerSection:Sub("General")
+	playerSection:UseSection(context.playerGeneralSection)
 	playerSection:Toggle({Text = "Anti AFK", Default = context.defaults.afk.on,
 		Callback = function(enabled) settings.afk.on = enabled end})
 	visual:Slider({Text = "Screen Stretch", Min = 0, Max = 100,
@@ -54630,6 +54645,7 @@ function StaticApplication.create(environment, parent, versions)
 	main:Sub("General")
 	local stopXray = Appearance.installXray({environment = environment, configuration = settings, defaults = defaults,
 		section = main, connect = connect, runService = runService, workspace = workspace, players = players})
+	local playerGeneralSection = main:LastSection()
 	main:Group({Title = "Movement", Side = "Right"})
 	local stopNoclip = Movement.installNoclip({environment = environment, configuration = settings, defaults = defaults,
 		section = main, connect = connect, runService = runService, player = players.LocalPlayer})
@@ -54674,7 +54690,7 @@ function StaticApplication.create(environment, parent, versions)
 		section = general, translation = translation, window = window, hub = hub})
 	pcall(StaticApplication.installAppearance, {window = window, nova = nova, hub = hub, translation = translation})
 	StaticApplication.installGeneral({environment = environment, configuration = settings, defaults = defaults,
-		section = general, playerSection = main, visualSection = hub.NovaTabs.Visuals:Section({Title = "Lobby", Sub = "Random"}), connect = connect, player = players.LocalPlayer, runService = runService,
+		section = general, playerSection = main, playerGeneralSection = playerGeneralSection, visualSection = StaticTab.create(environment, hub, "Visuals", "eye", context), connect = connect, player = players.LocalPlayer, runService = runService,
 		workspace = workspace, window = window})
 	context.stopTrolly = StaticApplication.Trolly.install({environment = environment, configuration = settings,
 		players = players, player = players.LocalPlayer, workspace = workspace, runService = runService,
