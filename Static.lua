@@ -48934,7 +48934,7 @@ function StaticApplication.Mobile.refresh(state)
 		if style.style == "Compact" then x, y = viewport.X - 20 - size, jumpY - radius - 14 - size - (index - 1) * (size + 8) end
 		if type(position) == "table" and type(position.x) == "number" and type(position.y) == "number" then x, y = position.x, position.y end
 		button.Position = environment.UDim2.fromOffset(math.clamp(x, 0, math.max(0, viewport.X - size)), math.clamp(y, 0, math.max(0, viewport.Y - size)))
-		button.Size = environment.UDim2.fromOffset(size, size)
+		button.Size = environment.UDim2.fromOffset(math.floor(size * ((style.width or {})[item.key] or 100) / 100), math.floor(size * ((style.height or {})[item.key] or 100) / 100))
 		button.Visible = mobile[item.key] == true
 		local design = style.style
 		if design == "Glass" then
@@ -48957,8 +48957,12 @@ function StaticApplication.Mobile.refresh(state)
 			dressing.rim.Color = StaticApplication.Mobile.outlineColor(accent, environment)
 			dressing.rim.Transparency = 0.22
 		end
-		button.TextColor3 = environment.Color3.fromRGB(255, 255, 255)
-		button.Text = item.label .. (style.lock[item.key] and " 🔒" or "")
+		local tokens = context.nova.Theme.tokens
+		button.BackgroundColor3 = tokens.Background
+		button.BackgroundTransparency = 0
+		button.TextColor3 = tokens.Text
+		if dressing then dressing.gradient.Enabled = false end
+		button.Text = item.label
 	end
 end
 
@@ -49221,6 +49225,14 @@ function StaticApplication.Mobile.install(context)
 			settings.mobile[item.key] = value
 			StaticApplication.Mobile.refresh(state)
 		end, Settings = function()
+			for _, axis in ipairs({"width", "height"}) do
+				settings.uis[axis] = settings.uis[axis] or {}
+				section:Slider({Text = item.text .. (axis == "width" and " Width" or " Height"), Min = 50, Max = 200,
+					Default = settings.uis[axis][item.key] or 100, Decimals = 0, Suffix = "%", Callback = function(value)
+						settings.uis[axis][item.key] = value
+						StaticApplication.Mobile.refresh(state)
+					end})
+			end
 			section:Slider({Text = item.text .. " Size", Min = 50, Max = 200, Default = tonumber(settings.uis.size[item.key]) or 100,
 				Decimals = 0, Suffix = "%", Callback = function(value)
 					settings.uis.size[item.key] = value
@@ -54388,49 +54400,19 @@ function StaticApplication.installAppearance(context)
 	window.OnGroupLabels = function(value) if refs.groupLabels then refs.groupLabels:SetSilent(value) end end
 
 	local theme = section("Theme", "palette")
-	refs.halloween = add(theme, "Toggle", {Text = "Winter theme", Default = window:IsHalloween(), Callback = function(value)
-		if value ~= window:IsHalloween() then window:SetHalloween(value) end
-	end})
-	local presets = {"Crimson", "Ember", "Gold", "Mint", "Ocean", "Violet", "Rose", "Ice"}
-	for name in pairs(nova.Theme.Presets or {}) do if not table.find(presets, name) then table.insert(presets, name) end end
-	local function selectedPreset()
-		local selected
-		pcall(function()
-			for _, name in ipairs(presets) do
-				local color = nova.Theme.Presets[name]
-				if color and color:ToHex() == nova.Theme.tokens.Accent:ToHex() then
-					selected = name
-					break
-				end
-			end
-		end)
-		return selected
+	local day = window.State.get("dayTheme", false) == true
+	local function applyDay()
+		local color = Color3.new(day and 1 or 0, day and 1 or 0, day and 1 or 0)
+		window.State.set("dayTheme", day)
+		window:SetPanelColor(color)
+		window:SetAccent(Color3.new(day and 0 or 1, day and 0 or 1, day and 0 or 1))
+		nova.Theme.setMany({OnAccent = color})
+		window:SetBackgroundIntensity(0)
+		window:SetOpacity(1)
+		task.delay(0.1, function() if getgenv().__staticSyncUIS then getgenv().__staticSyncUIS() end end)
 	end
-	refs.palette = add(theme, "Dropdown", {Text = "Accent", Options = presets, Default = selectedPreset(), Callback = function(name)
-		local color = nova.Theme.Presets[name]
-		if not color then return end
-		window:SetAccent(color)
-		if refs.accent then refs.accent:SetSilent(color) end
-	end})
-	refs.accent = add(theme, "Colorpicker", {Text = "Custom accent", Alpha = false, Default = nova.Theme.tokens.Accent,
-		Callback = function(value)
-			window:SetAccent(value)
-			if refs.palette then refs.palette:SetSilent(nil) end
-		end})
-	local bases = {}
-	for _, base in ipairs(nova.Theme.Bases) do
-		if base[1] == "Halloween" then table.insert(bases, {code = "Halloween", label = "Winter"})
-		else table.insert(bases, base[1]) end
-	end
-	refs.base = add(theme, "Dropdown", {Text = "Base theme", Options = bases, Default = nova.Theme.base, Callback = function(value)
-		window:SetBase(value)
-		if refs.panel then refs.panel:SetSilent(nova.Theme.tokens.Background) end
-		if refs.halloween then refs.halloween:SetSilent(window:IsHalloween()) end
-	end})
-	refs.panel = add(theme, "Colorpicker", {Text = "Panel color", Alpha = false, Default = nova.Theme.tokens.Background, Callback = function(value)
-		window:SetPanelColor(value)
-		if refs.base then refs.base:SetSilent("Custom") end
-	end})
+	window:AddHeaderButton({Name = "DayNight", Icon = "sun-moon", Callback = function() day = not day; applyDay() end})
+	applyDay()
 	refs.cards = add(theme, "Dropdown", {Text = "Card style", Options = nova.WindowClass.CardStyles, Default = window.CardStyle,
 		Callback = function(value) window:SetCardStyle(value) end})
 	local backgrounds = {}
