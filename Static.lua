@@ -22728,6 +22728,8 @@ function SheriffRuntime.installHooks(context)
 				if not SheriffSection._aimPointEnabled(settings) then return nil end
 				local own = context.player.Character
 				if not own or not own:FindFirstChild("Gun") then return nil end
+				local knifeAim = globals.__staticKnifeAim
+				if knifeAim and knifeAim.on and own:FindFirstChild("Knife") then return nil end
 				local part = targetPart()
 				if not part or not SheriffRuntime.inFov(context, part.Parent) then return nil end
 				return part.Position
@@ -24013,7 +24015,26 @@ function FarmRuntime.installRejoin(context, api)
 		if type(queue) ~= "function" then return false end
 		local key = state.key()
 		local prefix = key and string.format("script_key = %q\npcall(function() getgenv().script_key = %q end)\n", key, key) or ""
-		local source = prefix .. 'if not game:IsLoaded() then game.Loaded:Wait() end\ntask.wait(1)\nif getgenv().StaticMM2HubState then return end\nloadstring(game:HttpGet("https://raw.githubusercontent.com/usinglua/StaticHub/main/Static.lua"))()'
+		local device = environment.game:GetService("UserInputService").TouchEnabled and "Phone" or "PC"
+		local boot = string.format([=[
+ task.spawn(function()
+  local player = game:GetService("Players").LocalPlayer
+  local gui = player:WaitForChild("PlayerGui", 30)
+  if not gui then return end
+  for attempt = 1, 60 do
+   for _, object in ipairs(gui:GetDescendants()) do
+    if object:IsA("GuiButton") and object.Visible and (object.Name == %q or object.Name == "Mobile" and %q == "Phone") then
+     local parent = object.Parent
+     if parent and (parent.Name:lower():find("device") or parent.Name:lower():find("platform")) then
+      if type(firesignal) == "function" then firesignal(object.Activated); return end
+     end
+    end
+   end
+   task.wait(0.5)
+  end
+ end)
+]=], device, device)
+		local source = prefix .. boot .. 'if not game:IsLoaded() then game.Loaded:Wait() end\ntask.wait(1)\nif getgenv().StaticMM2HubState then return end\nloadstring(game:HttpGet("https://raw.githubusercontent.com/usinglua/StaticHub/main/Static.lua"))()'
 		return pcall(queue, source)
 	end
 	state.hopAt = -math.huge
@@ -24031,7 +24052,7 @@ function FarmRuntime.installRejoin(context, api)
 		environment.task.spawn(function()
 			local candidates, cursor = {}, nil
 			for _ = 1, 3 do
-				local url = "offline://games.roblox.com/v1/games/" .. environment.game.PlaceId
+				local url = "https://games.roblox.com/v1/games/" .. environment.game.PlaceId
 					.. "/servers/Public?sortOrder=Desc&excludeFullGames=true&limit=100"
 					.. (cursor and "&cursor=" .. cursor or "")
 				local ok, body = pcall(function() return environment.game:HttpGet(url) end)
@@ -29255,10 +29276,12 @@ function KnifeAim.throw(state, point)
 		while environment.os.clock() - started < (antiAim.fireDelay or 0.05) do context.runService.Heartbeat:Wait() end
 	end)
 
-	state.lastThrow, state.throws = environment.os.clock(), state.throws + 1
+	local previousBypass = globals.__staticKnifeBypass
 	globals.__staticKnifeBypass = true
-	pcall(function() remote:FireServer(handle.CFrame, environment.CFrame.new(point)) end)
-	return true
+	local ok = pcall(function() remote:FireServer(handle.CFrame, environment.CFrame.new(point)) end)
+	globals.__staticKnifeBypass = previousBypass
+	if ok then state.lastThrow, state.throws = environment.os.clock(), state.throws + 1 end
+	return ok
 end
 
 function KnifeAim.step(state)
@@ -29317,6 +29340,8 @@ function KnifeAim.installHook(state)
 		local oldMouse = previous and previous.origMouse or weapons.GetMouseTargetCFrame
 		local oldTarget = previous and previous.origTarget or weapons.GetTargetPosition
 		local function mouse(self, ...)
+			local own = context.player.Character
+			if not state.on or not own or not own:FindFirstChild("Knife") then return oldMouse(self, ...) end
 			local ok, point = pcall(KnifeAim.aim, state)
 			if ok and point then return environment.CFrame.new(point) end
 			return oldMouse(self, ...)
@@ -32996,6 +33021,7 @@ end
 
 function WeaponSkins.equip(state, key)
 	if not state.ready then return end
+	if not state.enabled then WeaponSkins.setEnabled(state, true) end
 	local item = state.weapons[key]
 	if not item or item.ItemType ~= "Knife" and item.ItemType ~= "Gun" then return end
 	local owned = state.profile.Weapons.Owned
