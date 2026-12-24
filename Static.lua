@@ -8174,6 +8174,20 @@ function TeleportFeature.install(context)
 	section:Group({Title = "TP Player", Side = "Right"})
 	section:PlayerList({ExcludeLocal = true, Momentary = true, ActionIcon = "map-pin",
 		OnSelect = function(player) if player then teleportPlayer(player.Name) end end})
+	section:Group({Title = "Spectate", Side = "Right"})
+	local spectated
+	section:PlayerList({ExcludeLocal = true, Momentary = true, ActionIcon = "eye", OnSelect = function(player)
+		local camera = context.workspace.CurrentCamera
+		if not camera or not player then return end
+		if spectated == player then
+			spectated = nil
+			local localPlayer = context.environment.game:GetService("Players").LocalPlayer
+			camera.CameraSubject = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
+		else
+			local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+			if humanoid then spectated = player; camera.CameraSubject = humanoid end
+		end
+	end})
 end
 
 local ServerIdentity = {}
@@ -9936,7 +9950,7 @@ function NovaTheme.create(environment, utility, refresh)
 		end
 		return {
 			Background = color, Sidebar = color:Lerp(white, 0.025), Surface = color:Lerp(white, 0.09),
-			Surface2 = color:Lerp(white, 0.15), Elevated = color:Lerp(white, 0.21),
+			Surface2 = color:Lerp(white, 0.11), Elevated = color:Lerp(white, 0.14),
 			Line = color:Lerp(white, 0.17), Text = environment.Color3.fromRGB(240, 242, 247),
 			Muted = environment.Color3.fromRGB(158, 163, 173), Faint = environment.Color3.fromRGB(104, 110, 122),
 		}
@@ -13117,7 +13131,7 @@ function NovaWindow.createClass(environment, nova)
 		end
 
 		local style, intensity = window.BgStyle, window.BgIntensity
-		local isHalloween = style == "Halloween"
+		local isHalloween = window:IsHalloween()
 		local isAurora = style == "Aurora" or isHalloween
 		local function transparency(value)
 			return environment.math.clamp(1 - (1 - value) * intensity, 0, 1)
@@ -13162,6 +13176,10 @@ function NovaWindow.createClass(environment, nova)
 		end
 
 		if window.HwDecor then
+			local snowColor = window.State.get("dayTheme", false) and environment.Color3.new(0,0,0) or environment.Color3.new(1,1,1)
+			for _, parent in environment.ipairs({window.HwDecor.back, window.HwDecor.side}) do
+				for _, shape in environment.ipairs(parent:GetDescendants()) do if shape:IsA("Frame") then shape.BackgroundColor3 = snowColor end end
+			end
 			window.HwDecor.back.Visible = isHalloween
 			window.HwDecor.side.Visible = isHalloween and not window.SidebarCollapsed
 
@@ -13322,32 +13340,12 @@ function NovaWindow.createClass(environment, nova)
 	end
 
 	function class.IsHalloween(window)
-		return nova.Theme.base == "Halloween" and window.BgStyle == "Halloween"
+		return window.State.get("hwOn", false) == true
 	end
-
 	function class.SetHalloween(window, enabled)
-		nova.trace("SetHalloween")
-		local state, theme = window.State, nova.Theme
-		if enabled then
-			if not window:IsHalloween() then
-				state.set("preHw", {base = theme.base ~= "Halloween" and theme.base or nil,
-					panel = window.PanelColor and window.PanelColor:ToHex() or nil,
-					accent = theme.tokens.Accent and theme.tokens.Accent:ToHex() or nil,
-					bgStyle = window.BgStyle ~= "Halloween" and window.BgStyle or nil})
-			end
-			window:SetBase("Halloween")
-			window:SetAccent(environment.Color3.fromHex(class.HalloweenAccent))
-			window:SetBackground("Halloween")
-		else
-			local saved = state.get("preHw", nil)
-			if type(saved) ~= "table" then saved = window.HalloweenFallback or {} end
-			window:SetBase(saved.base and saved.base ~= "Custom" and saved.base ~= "Halloween" and saved.base or "Midnight")
-			if saved.panel then environment.pcall(function() window:SetPanelColor(environment.Color3.fromHex(saved.panel)) end) end
-			if saved.accent then environment.pcall(function() window:SetAccent(environment.Color3.fromHex(saved.accent)) end) end
-			window:SetBackground(saved.bgStyle and saved.bgStyle ~= "Halloween" and saved.bgStyle or "Aurora")
-		end
-		state.set("hwOn", enabled and true or false)
-		if window.AppearanceRefs then environment.pcall(function() window:SyncAppearance() end) end
+		window.State.set("hwOn", enabled == true)
+		window.BgStyle = enabled and "Halloween" or "Solid"
+		window:_applyBackground()
 	end
 
 	function class.SetPanelColor(window, color)
@@ -14515,8 +14513,8 @@ function NovaWindow.createClass(environment, nova)
 		local frame = utility.new("Frame", {Name = "Watermark", Position = environment.UDim2.fromOffset(x, y), Size = environment.UDim2.fromOffset(0, 34),
 			AutomaticSize = environment.Enum.AutomaticSize.X, BackgroundTransparency = 1, Visible = false, ZIndex = 6, Parent = window.Gui})
 		local card = utility.new("Frame", {Name = "Card", Size = environment.UDim2.new(0, 0, 1, 0), AutomaticSize = environment.Enum.AutomaticSize.X,
-			BorderSizePixel = 0, BackgroundTransparency = 0.04, Active = true, ZIndex = 6, Parent = frame})
-		theme.bind(card, "BackgroundColor3", "Surface")
+			BorderSizePixel = 0, BackgroundTransparency = 0, Active = true, ZIndex = 6, Parent = frame})
+		theme.bind(card, "BackgroundColor3", "Background")
 		utility.corner(card, 12)
 		local row = utility.new("Frame", {Name = "Row", Size = environment.UDim2.new(0, 0, 1, 0), AutomaticSize = environment.Enum.AutomaticSize.X,
 			BackgroundTransparency = 1, ZIndex = 7, Parent = card})
@@ -15463,7 +15461,7 @@ function NovaWindow.createClass(environment, nova)
 
 	function class._resize(window, target)
 		local preview = nova.U.new("Frame", {Name = "ResizePreview", BackgroundTransparency = 1, BorderSizePixel = 0, Visible = false, ZIndex = 100, Parent = window.Root.Parent})
-		nova.U.stroke(preview, nova.Theme.tokens.Accent, 2, 0.1)
+		nova.U.stroke(preview, environment.Color3.new(1, 1, 1), 2, 0.1)
 		local lastResizeAt = 0
 		local isResizing, start, originalSize, origin, startedInput
 		target.InputBegan:Connect(function(input)
@@ -17964,6 +17962,8 @@ function Translation.create()
 			["Fast"] = "Быстрый",
 			["Favorite"] = "В избранное",
 			["Favorites"] = "Избранное",
+			["Themes"] = "Темы",
+			["Spectate"] = "Наблюдать",
 			["Favs"] = "Избр.",
 			["Fetching config..."] = "Получаю конфиг...",
 			["Fill Strength"] = "Сила заливки",
@@ -24016,7 +24016,7 @@ function FarmRuntime.installRejoin(context, api)
 		if type(queue) ~= "function" then return false end
 		local key = state.key()
 		local prefix = key and string.format("script_key = %q\npcall(function() getgenv().script_key = %q end)\n", key, key) or ""
-		local source = prefix .. 'if not game:IsLoaded() then game.Loaded:Wait() end\ntask.wait(1)\nif getgenv().StaticMM2HubState then return end\nloadstring(game:HttpGet("https://raw.githubusercontent.com/usinglua/StaticHub/main/StaticHub.lua"))()'
+		local source = prefix .. 'if not game:IsLoaded() then game.Loaded:Wait() end\ntask.wait(1)\nif getgenv().StaticMM2HubState then return end\nloadstring(game:HttpGet("https://raw.githubusercontent.com/usinglua/StaticHub/main/Static.lua"))()'
 		return pcall(queue, source)
 	end
 	state.hopAt = -math.huge
@@ -54417,7 +54417,7 @@ function StaticApplication.installAppearance(context)
 		window:SetOpacity(1)
 		if getgenv().__staticSyncUIS then getgenv().__staticSyncUIS() end
 	end
-	refs.background = add(theme, "Dropdown", {Text = "Background", Options = {"Black", "White"}, Default = day and "White" or "Black", Callback = function(value) day = value == "White"; applyDay() end})
+	refs.background = add(theme, "Dropdown", {Text = "Themes", Options = {"Black", "White"}, Default = day and "White" or "Black", Callback = function(value) day = value == "White"; applyDay() end})
 	add(theme, "Toggle", {Text = "Winter theme", Default = window:IsHalloween(), Callback = function(value) window:SetHalloween(value); applyDay() end})
 	window:SetAutoFit(true)
 	window:SetCornerRadius(0.9)
@@ -54436,7 +54436,7 @@ function StaticApplication.installAppearance(context)
 			textScale = tonumber(window.State.get("textScale", 1)) or 1, font = nova.Font.name, opacity = window.Opacity,
 			sidebarWidth = window.ExpandedWidth, density = window.Density, compact = window.SidebarCollapsed == true,
 			groupLabels = window.GroupLabels ~= false, halloween = window:IsHalloween(), accent = nova.Theme.tokens.Accent,
-			base = nova.Theme.base, panel = nova.Theme.tokens.Background, cards = window.CardStyle, background = window.BgStyle,
+			base = nova.Theme.base, panel = nova.Theme.tokens.Background, cards = window.CardStyle, background = window.State.get("dayTheme", false) and "White" or "Black",
 			backgroundIntensity = window.BgIntensity, blur = window.BlurEnabled, motion = nova.Motion.enabled,
 			sounds = nova.Sound.enabled, volume = nova.Sound.volume, tips = window.TooltipsOn, launcher = window.LauncherOn}
 		for name, value in pairs(values) do
