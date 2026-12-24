@@ -723,6 +723,7 @@ function StaticTab.create(environment, hub, name, icon, context)
 		track(nativeHandle)
 		local handle = {Row = nativeHandle and nativeHandle.Row or nil}
 		handle.Get = function() return value end
+		handle.SetVisible = function(visible) if nativeHandle and nativeHandle.SetVisible then nativeHandle:SetVisible(visible) end end
 		handle.SetSilent = function(nextValue)
 			value = math.clamp(tonumber(nextValue) or minimum, minimum, maximum)
 			store(key, value)
@@ -17964,6 +17965,9 @@ function Translation.create()
 			["Favorites"] = "Избранное",
 			["Themes"] = "Темы",
 			["Spectate"] = "Наблюдать",
+			["Favorite emotes"] = "Избранные эмоции",
+			["Favorite skins"] = "Избранные скины",
+			["Favorite bundles"] = "Избранные бандлы",
 			["Favs"] = "Избр.",
 			["Fetching config..."] = "Получаю конфиг...",
 			["Fill Strength"] = "Сила заливки",
@@ -22373,15 +22377,8 @@ function AimEngine.onFired(context, state, tool, start, endpoint, hit)
 		AimEngine.record(context, state, shot, "hit", endpoint, hit.Name)
 		return
 	end
-	local countMiss = context.configuration and context.configuration.sheriff
-		and context.configuration.sheriff.countMiss == true
-	if countMiss then
-		-- "Count Miss as Hit": every shot is silent-aimed at the murderer and a
-		-- server-side miss is still counted as a hit in the shot statistics.
-		state.stats.hit += 1
-	else
-		state.stats.miss += 1
-	end
+	state.stats.miss += 1
+
 	if shot.vsSign then
 		if state.vsLock then
 			state.vsMiss = (state.vsMiss or 0) + 1
@@ -24663,11 +24660,13 @@ function FarmRuntime.controls(context, api)
 	end
 	section:Toggle({Text = "Auto Farm", Default = false, Callback = api.setEnabled})
 	section:Toggle({Text = "Auto Rejoin on Kick", Default = settings.rejoin ~= false, Callback = function(value) settings.rejoin = not not value end})
+	local hopSlider
 	section:Toggle({Text = "Перезаходить на другой сервер если мало игроков", Default = settings.hopLowPlayers == true,
-		Callback = function(value) settings.hopLowPlayers = value == true end})
-	section:Slider({Text = "Игроков на сервере для перезахода", Min = 1, Max = 12, Decimals = 0,
+		Callback = function(value) settings.hopLowPlayers = value == true; if hopSlider and hopSlider.SetVisible then hopSlider.SetVisible(value == true) end end})
+	hopSlider = section:Slider({Text = "Игроков на сервере для перезахода", Min = 1, Max = 12, Decimals = 0,
 		Default = math.clamp(tonumber(settings.hopPlayerLimit) or 2, 1, 12),
 		Callback = function(value) settings.hopPlayerLimit = math.clamp(math.floor(value), 1, 12) end})
+	if hopSlider.SetVisible then hopSlider.SetVisible(settings.hopLowPlayers == true) end
 	for _, option in {{"Pick Up Gun", "PickGun", true}, {"Shoot Murderer on full bag", "ShootFull", true},
 		{"Auto-Respawn on full bag", "Respawn", false}, {"Avoid Murderer", "Avoid", false},
 		{"Kill all on full bag (murder role)", "KillAura", false}} do
@@ -33001,12 +33000,13 @@ function WeaponSkins.equip(state, key)
 	if not item or item.ItemType ~= "Knife" and item.ItemType ~= "Gun" then return end
 	local owned = state.profile.Weapons.Owned
 	if not owned[key] or owned[key] < 1 then
-		WeaponSkins.spawn(state, key, 1)
+		WeaponSkins.inject(state, key, true)
 	end
 	state.profile.Weapons.Equipped[item.ItemType] = key
 	pcall(function() state.equipService.EquippedChanged:Fire(item.ItemType, key) end)
 	state.selected[item.ItemType] = key ~= state.realName[item.ItemType] and key or nil
 	WeaponSkins.save(state)
+	WeaponSkins.rebuildInventory(state)
 	WeaponSkins.refresh(state)
 end
 
@@ -48613,14 +48613,17 @@ end
 function AnimationFeature.favoriteControls(state)
 	local context, section = state.context, state.context.section
 	section:Sub("favorites")
-	section:Header("Favorites")
+	local refreshers = {}
+	for _, category in ipairs({{kind="emote", title="Favorite emotes"}, {kind="skin", title="Favorite skins"}, {kind="bundle", title="Favorite bundles"}}) do
+	section:Group({Title = category.title, Side = "Left"})
 	local selected
 	local dropdown = section:Dropdown({Text = "Favorites", Options = {}, Default = "", NoSave = true,
 		Callback = function(value) selected = value; state.favoriteSelected = value end})
-	state.favRefresh = function()
+	local refresh = function()
 		local options = {}
 		for id, entry in state.config.favorites do
 			local kind = type(entry) == "table" and entry.kind or "bundle"
+			if kind ~= category.kind then continue end
 			local name = type(entry) == "table" and entry.name or kind .. " " .. tostring(id)
 			table.insert(options, {code = tostring(id), label = tostring(name) .. " (" .. tostring(kind) .. ")"})
 		end
@@ -48630,7 +48633,7 @@ function AnimationFeature.favoriteControls(state)
 		-- back to the first entry every time the list refreshes.  The mobile
 		-- Emote button follows this exact selection.
 		local keep = state.favoriteSelected
-		if keep and state.config.favorites[keep] then
+		if keep and state.config.favorites[keep] and (state.config.favorites[keep].kind or "bundle") == category.kind then
 			selected = keep
 		else
 			selected = options[1] and options[1].code or nil
@@ -48656,6 +48659,9 @@ function AnimationFeature.favoriteControls(state)
 		AnimationFeature.save(state)
 		state.favRefresh()
 	end})
+	table.insert(refreshers, refresh)
+	end
+	state.favRefresh = function() for _, refresh in ipairs(refreshers) do refresh() end end
 	state.favRefresh()
 end
 
@@ -49342,7 +49348,12 @@ function StaticApplication.Trolly.position(state)
 	if regular then
 		local board = regular:FindFirstChild("RadioBoard")
 		local screen = board and board:FindFirstChild("Screen")
-		if not screen or not screen:IsA("BasePart") then return nil end
+		if not screen or not screen:IsA("BasePart") then
+			local fountain = regular:FindFirstChild("Fountain", true) or regular:FindFirstChild("SpawnLocation", true)
+			local part = fountain and (fountain:IsA("BasePart") and fountain or fountain:FindFirstChildWhichIsA("BasePart", true))
+			if part then return part.Position + environment.Vector3.new(6, 3, 0), environment.Vector3.new(0,0,-1) end
+			return nil
+		end
 
 		local forward = StaticApplication.Trolly.horizontal(environment, screen.CFrame.LookVector)
 		local right = StaticApplication.Trolly.horizontal(environment, screen.CFrame.RightVector)
@@ -54314,7 +54325,8 @@ function StaticApplication.Trolly.ensure(state)
 
 	StaticApplication.Trolly.remove(state)
 	state.building = true
-	local ok = pcall(StaticApplication.Trolly.build, state)
+	local ok, failure = pcall(StaticApplication.Trolly.build, state)
+	if not ok and state.lastBuildError ~= tostring(failure) then state.lastBuildError = tostring(failure); warn("[Static Trolly] " .. tostring(failure)) end
 	state.building = false
 	if not ok or not state.context.isAlive() or StaticApplication.Trolly.settings(state).on == false then
 		StaticApplication.Trolly.remove(state)
